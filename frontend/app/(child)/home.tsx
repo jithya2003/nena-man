@@ -98,33 +98,26 @@ function M2SimplificationCard() {
         return;
       }
 
-      if (result.analysis_status === "success") {
-        setIsAnalyzing(false);
-        router.push({
-          pathname: "/(child)/m1-session",
-          params: {
-            selectedText: trimmed,
-            textId: selectedOptionId,
-            m2Data: JSON.stringify(result),
-          },
-        });
-        return;
-      }
-
       setIsAnalyzing(false);
-      Alert.alert(
-        "දෝෂයක්",
-        "පාඨය විශ්ලේෂණය කිරීමට නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න."
-      );
+      router.push({
+        pathname: "/(child)/m1-session",
+        params: {
+          selectedText: trimmed,
+          textId: selectedOptionId,
+          m2Data: result.analysis_status === "success" ? JSON.stringify(result) : null,
+        },
+      });
     } catch (err: any) {
+      // M2 backend unavailable — still open reading session, M2 support features disabled
       setIsAnalyzing(false);
-      const isNetwork = err?.isNetworkError || !err?.status;
-      const friendlyMsg = isNetwork
-        ? "ජාල සම්බන්ධතාවය පරීක්ෂා කරන්න. AI සේවාදායකය හා සම්බන්ධ වීමට නොහැක."
-        : err?.status === 503
-        ? "AI ආකෘතිය මේ මොහොතේ සූදානම් නැත. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න."
-        : "විශ්ලේෂණය අතරතුර දෝෂයක් සිදුවිය. කරුණාකර පාඨය පරීක්ෂා කර නැවත උත්සාහ කරන්න.";
-      Alert.alert("සම්බන්ධතා ගැටලුවක්", friendlyMsg);
+      router.push({
+        pathname: "/(child)/m1-session",
+        params: {
+          selectedText: trimmed,
+          textId: selectedOptionId,
+          m2Data: null,
+        },
+      });
     }
   };
 
