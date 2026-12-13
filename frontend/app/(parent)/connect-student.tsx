@@ -31,7 +31,6 @@ export default function ConnectStudentScreen() {
   const { user } = useAuth();
   const isFallback = (auth as any)?.isFallback;
 
-  const [inputMode, setInputMode] = useState<'email' | 'code'>('email');
   const [identifier, setIdentifier] = useState('');
   const [relationship, setRelationship] = useState(
     user?.role === 'teacher' ? 'පන්ති භාර ගුරුතුමා' : 'මව'
@@ -95,11 +94,7 @@ export default function ConnectStudentScreen() {
 
   const handleSendRequest = async () => {
     if (!identifier.trim()) {
-      setErrorMessage(
-        inputMode === 'email'
-          ? 'කරුණාකර ශිෂ්‍යයාගේ විද්‍යුත් තැපෑල ඇතුළත් කරන්න. (Please enter student email.)'
-          : 'කරුණාකර ශිෂ්‍ය කේතය (උදා: NM-1234) ඇතුළත් කරන්න. (Please enter student code.)'
-      );
+      setErrorMessage('කරුණාකර ශිෂ්‍ය කේතය (උදා: NM-1234) ඇතුළත් කරන්න. (Please enter student code.)');
       return;
     }
 
@@ -186,63 +181,29 @@ export default function ConnectStudentScreen() {
               දරුවාගේ ඉගෙනුම් ගමනට එක්වන්න
             </AppText>
             <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 2, lineHeight: 18 }}>
-              ශිෂ්‍යයාගේ විද්‍යුත් තැපෑල හෝ ශිෂ්‍ය කේතය ලබාදී ඉල්ලීමක් යවන්න. ශිෂ්‍යයා තහවුරු කළ පසු ප්‍රගතිය නිරීක්ෂණය කළ හැක.
+              ශිෂ්‍ය කේතය ඇතුළත් කර ඉල්ලීමක් යවන්න. ශිෂ්‍යයා තහවුරු කළ පසු ප්‍රගතිය නිරීක්ෂණය කළ හැක.
             </AppText>
           </View>
         </View>
 
         {/* Input Card Form */}
         <View style={[styles.formCard, ThemeShadow.sm]}>
-          {/* Mode Switch Tabs */}
-          <View style={styles.modeTabsRow}>
-            <TouchableOpacity
-              style={[styles.modeTab, inputMode === 'email' && styles.modeTabActive]}
-              onPress={() => {
-                setInputMode('email');
-                setErrorMessage('');
-              }}
-              activeOpacity={0.8}
-            >
-              <AppText size="xs" weight="bold" color={inputMode === 'email' ? '#FFFFFF' : ThemeColors.textSecondary} style={styles.modeTabText}>
-
-                ✉️ විද්‍යුත් තැපෑල (Email)
-              </AppText>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.modeTab, inputMode === 'code' && styles.modeTabActive]}
-              onPress={() => {
-                setInputMode('code');
-                setErrorMessage('');
-              }}
-              activeOpacity={0.8}
-            >
-              <AppText size="xs" weight="bold" color={inputMode === 'code' ? '#FFFFFF' : ThemeColors.textSecondary} style={styles.modeTabText}>
-                🏷️ ශිෂ්‍ය කේතය (Code)
-              </AppText>
-            </TouchableOpacity>
-          </View>
-
           {/* Input Field */}
-          <View style={{ marginTop: 14 }}>
+          <View>
             <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={{ marginBottom: 6 }}>
-              {inputMode === 'email' ? 'ශිෂ්‍ය ගිණුමේ විද්‍යුත් තැපෑල (Student Email):' : 'ශිෂ්‍ය කේතය (Student Code):'}
+              ශිෂ්‍ය කේතය (Student Code):
             </AppText>
             <TextInput
               style={styles.input}
-              placeholder={
-                inputMode === 'email'
-                  ? 'උදා: senuli@gmail.com'
-                  : 'උදා: NM-4892'
-              }
+              placeholder="උදා: NM-4892"
               placeholderTextColor={ThemeColors.textMuted}
               value={identifier}
               onChangeText={(text) => {
                 setIdentifier(text);
                 if (errorMessage) setErrorMessage('');
               }}
-              autoCapitalize={inputMode === 'code' ? 'characters' : 'none'}
-              keyboardType={inputMode === 'email' ? 'email-address' : 'default'}
+              autoCapitalize="characters"
+              autoCorrect={false}
             />
           </View>
 
@@ -485,32 +446,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ThemeColors.borderLight,
   },
-  modeTabsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  },
-  modeTab: {
-    flexGrow: 1,
-    flexBasis: 130,
-    minWidth: 0,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: 'center',
-    borderRadius: 8,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  modeTabText: {
-    textAlign: 'center',
-    flexShrink: 1,
-  },
-  modeTabActive: {
-    backgroundColor: ThemeColors.primary,
-  },
   input: {
     width: '100%',
     borderWidth: 1.5,
@@ -570,14 +505,6 @@ const styles = StyleSheet.create({
   sectionWrap: {
     gap: 10,
     marginTop: 4,
-  },
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: ThemeSpacing.lg,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: ThemeColors.borderLight,
   },
   requestCard: {
     flexDirection: 'row',
