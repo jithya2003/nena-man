@@ -37,6 +37,7 @@ import { useInteractionTracker } from '@/hooks/useInteractionTracker';
 import { useConsentPrivacy } from '@/hooks/useConsentPrivacy';
 import { cameraLandmarkService } from '@/services/cameraLandmarkService';
 import { useLanguage } from '@/context/LanguageContext';
+import { useDyslexiaTheme } from '@/context/ThemeContext';
 import { LoadingView, ErrorView, OfflineBanner } from '@/components/shared-states';
 import { USE_MOCK_READING_ANALYSIS } from '@/config/flags';
 import RecordingPlayback from '@/components/RecordingPlayback';
@@ -286,6 +287,7 @@ const getSinhalaWebVoice = async (): Promise<{
 export default function SpeechSessionScreen() {
   const router = useRouter();
   const { t } = useLanguage();
+  const { audioAssistance } = useDyslexiaTheme();
 
   const params = useLocalSearchParams<{ selectedText?: string; textId?: string; m2Data?: string }>();
 
@@ -834,6 +836,7 @@ export default function SpeechSessionScreen() {
     // Interruption handling: stop/cancel any active utterance safely before starting anew
     stopActiveSpeech();
     setTtsError(null);
+    if (!audioAssistance) return;
 
     if (type === 'child') {
       setPlayingAudio('child');
@@ -1183,6 +1186,7 @@ export default function SpeechSessionScreen() {
             <AppText size="xs" weight="bold" color="#047857" style={{ marginBottom: 6 }}>
               🔊 ශ්‍රව්‍ය සහාය (Audio Support):
             </AppText>
+            {audioAssistance ? (<>
             <TouchableOpacity
               style={[
                 styles.audioSupportActionBtn,
@@ -1209,6 +1213,11 @@ export default function SpeechSessionScreen() {
             <AppText size="xs" color={ThemeColors.textMuted} style={{ marginTop: 6 }}>
               ඔබට අවශ්‍ය වාර ගණනක් ශ්‍රවණය කළ හැක (Replay as many times as you like).
             </AppText>
+            </>) : (
+              <AppText size="sm" weight="bold" color={ThemeColors.textSecondary}>
+                {t('support.audio.off')}
+              </AppText>
+            )}
             {showTryAgain && !analysisResult?.isAccurate && (
               <TouchableOpacity
                 style={styles.ladderTryAgainBtn}
@@ -1984,7 +1993,7 @@ export default function SpeechSessionScreen() {
                 </View>
 
                 {/* Speed Toggle Pills (1.0x vs 0.75x) */}
-                <View style={styles.speedToggleContainer}>
+                {audioAssistance && <View style={styles.speedToggleContainer}>
                   <TouchableOpacity
                     style={[styles.speedPill, playbackSpeed === '1.0x' && styles.speedPillActive]}
                     onPress={() => setPlaybackSpeed('1.0x')}
@@ -2012,7 +2021,7 @@ export default function SpeechSessionScreen() {
                       0.75x මන්දගාමී
                     </AppText>
                   </TouchableOpacity>
-                </View>
+                </View>}
               </View>
 
               <View style={styles.audioPlayersWrapper}>
@@ -2027,7 +2036,7 @@ export default function SpeechSessionScreen() {
                     </AppText>
                   </View>
 
-                  <TouchableOpacity
+                  {audioAssistance && <TouchableOpacity
                     style={[styles.audioPlayBtn, playingAudio === 'child' && styles.audioPlayBtnActive]}
                     onPress={() => handlePlayAudio('child')}
                     activeOpacity={0.8}
@@ -2035,7 +2044,7 @@ export default function SpeechSessionScreen() {
                     <AppText size="xs" weight="bold" color={playingAudio === 'child' ? '#FFFFFF' : ThemeColors.primary}>
                       {playingAudio === 'child' ? '🔊 වාදනය වේ...' : '▶ ශ්‍රවණය'}
                     </AppText>
-                  </TouchableOpacity>
+                  </TouchableOpacity>}
                 </View>
 
                 {/* Audio 2: Target Correct Audio (Audio Support) */}
@@ -2061,7 +2070,7 @@ export default function SpeechSessionScreen() {
                     </AppText>
                   </View>
 
-                  <TouchableOpacity
+                  {audioAssistance && <TouchableOpacity
                     style={[styles.audioPlayBtnSuccess, playingAudio === 'target' && styles.audioPlayBtnSuccessActive]}
                     onPress={() => handlePlayAudio('target')}
                     activeOpacity={0.8}
@@ -2073,7 +2082,7 @@ export default function SpeechSessionScreen() {
                     >
                       {playingAudio === 'target' ? '🔊 වාදනය වේ...' : '🔊 හඬ අසමු'}
                     </AppText>
-                  </TouchableOpacity>
+                  </TouchableOpacity>}
                 </View>
               </View>
             </View>

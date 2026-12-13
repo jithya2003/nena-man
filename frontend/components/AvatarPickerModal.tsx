@@ -6,14 +6,13 @@ import {
   TouchableOpacity,
   Image,
   ActivityIndicator,
-  Alert,
   Platform,
   ScrollView,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { doc, setDoc } from 'firebase/firestore';
-import { db } from '@/services/firebase';
+import { auth, db } from '@/services/firebase';
 import {
   ThemeColors,
   ThemeSpacing,
@@ -48,6 +47,12 @@ export default function AvatarPickerModal({
   const { user, updateUser } = useAuth();
   const updateChild = useChildStoreBase((s) => s.updateChild);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleClose = () => {
+    setErrorMessage(null);
+    onClose();
+  };
 
   const saveAvatar = (avatar: ChildAvatar) => {
     // 0. Instant UI callback
@@ -75,13 +80,13 @@ export default function AvatarPickerModal({
 
     // 3. Sync to Firestore in the background (users/{childId} document)
     // Non-blocking setDoc with merge: true ensures safety across document states
-    if (childId) {
+    if (childId && !auth?.isFallback) {
       setDoc(doc(db, 'users', childId), { avatar }, { merge: true }).catch((err) => {
         console.warn('[AvatarPicker] Background Firestore sync warning:', err);
       });
     }
 
-    onClose();
+    handleClose();
   };
 
   const handleSelectCharacter = (characterId: CharacterAvatarId) => {
@@ -90,6 +95,7 @@ export default function AvatarPickerModal({
 
   const processAndSaveImage = async (uri: string) => {
     setIsProcessing(true);
+    setErrorMessage(null);
     try {
       // Resize to 200x200 and compress to JPEG 0.7
       const manipulated = await ImageManipulator.manipulateAsync(
@@ -109,10 +115,7 @@ export default function AvatarPickerModal({
       // Check size budget: Firestore doc limit is 1MB total; cap avatar at ~150KB
       const approxByteSize = (manipulated.base64.length * 3) / 4;
       if (approxByteSize > 150 * 1024) {
-        Alert.alert(
-          'ප්‍රමාණය වැඩියි (Oversized)',
-          t('profile.avatar.tooLarge')
-        );
+        setErrorMessage(t('profile.avatar.tooLarge'));
         return;
       }
 
@@ -120,7 +123,7 @@ export default function AvatarPickerModal({
       saveAvatar({ type: 'photo', value: photoDataUri });
     } catch (err) {
       console.warn('[AvatarPicker] Error processing image:', err);
-      Alert.alert('දෝෂයක් (Error)', 'ඡායාරූපය සැකසීමට නොහැකි විය. නැවත උත්සාහ කරන්න.');
+      setErrorMessage(t('profile.avatar.error'));
     } finally {
       setIsProcessing(false);
     }
@@ -130,7 +133,7 @@ export default function AvatarPickerModal({
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('අවසර අවශ්‍යයි (Permission Required)', t('profile.avatar.permissionDenied'));
+        setErrorMessage(t('profile.avatar.permissionDenied'));
         return;
       }
 
@@ -146,6 +149,7 @@ export default function AvatarPickerModal({
       }
     } catch (err) {
       console.warn('[AvatarPicker] Gallery picker error:', err);
+      setErrorMessage(t('profile.avatar.error'));
     }
   };
 
@@ -153,7 +157,7 @@ export default function AvatarPickerModal({
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('අවසර අවශ්‍යයි (Permission Required)', t('profile.avatar.permissionDenied'));
+        setErrorMessage(t('profile.avatar.permissionDenied'));
         return;
       }
 
@@ -168,6 +172,7 @@ export default function AvatarPickerModal({
       }
     } catch (err) {
       console.warn('[AvatarPicker] Camera error:', err);
+      setErrorMessage(t('profile.avatar.error'));
     }
   };
 
@@ -176,7 +181,7 @@ export default function AvatarPickerModal({
       visible={visible}
       transparent={true}
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <View style={styles.overlay}>
         <View style={[styles.modalCard, ThemeShadow.md]}>
@@ -186,16 +191,24 @@ export default function AvatarPickerModal({
               {t('profile.avatar.title')}
             </AppText>
             <TouchableOpacity
-              onPress={onClose}
+              onPress={handleClose}
               style={styles.closeBtn}
               activeOpacity={0.7}
               disabled={isProcessing}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('profile.avatar.close')}
             >
               <AppText size="md" color={ThemeColors.textSecondary}>✕</AppText>
             </TouchableOpacity>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
+            {errorMessage && (
+              <AppText size="sm" weight="bold" color="#DC2626" accessibilityLiveRegion="polite">
+                ⚠️ {errorMessage}
+              </AppText>
+            )}
             {/* ── Section 1: Choose a Character ── */}
             <View style={styles.section}>
               <View style={styles.sectionTitleRow}>
@@ -292,7 +305,7 @@ export default function AvatarPickerModal({
             label={t('profile.avatar.close')}
             variant="ghost"
             size="sm"
-            onPress={onClose}
+            onPress={handleClose}
             disabled={isProcessing}
             style={{ marginTop: ThemeSpacing.sm }}
           />

@@ -6,10 +6,11 @@ import {
   TextInput,
   TouchableOpacity,
   ScrollView,
-  Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { doc, setDoc } from 'firebase/firestore';
-import { db } from '@/services/firebase';
+import { auth, db } from '@/services/firebase';
 import {
   ThemeColors,
   ThemeSpacing,
@@ -24,6 +25,10 @@ import { useChildStoreBase } from '@/store/childStore';
 import { useAuthStoreBase } from '@/store/authStore';
 import { Child } from '@/types';
 import { AppStorage } from '@/utils/storage';
+
+const MAX_NAME_LENGTH = 40;
+/** Offline, Firestore keeps the write and never answers. Stop waiting after this long. */
+const SAVE_WAIT_MS = 6000;
 
 interface EditProfileModalProps {
   visible: boolean;
@@ -120,8 +125,8 @@ export default function EditProfileModal({
 
       // 2. Perform ONE single write to Firestore users/{childId} document with merge
       // Minimal top-level fields only: displayName, grade, age
-      if (childId) {
-        await setDoc(
+      if (childId && !auth?.isFallback) {
+        const write = setDoc(
           doc(db, 'users', childId),
           {
             displayName: trimmedName,
@@ -130,13 +135,22 @@ export default function EditProfileModal({
           },
           { merge: true }
         );
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const wait = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SAVE_WAIT_MS);
+        });
+        // A failure after we stop waiting is only logged
+        write.catch((err) => console.warn('[EditProfileModal] Firestore write error:', err));
+        try {
+          await Promise.race([write, wait]);
+        } finally {
+          clearTimeout(timer);
+        }
       }
 
       onClose();
-    } catch (err) {
-      console.warn('[EditProfileModal] Firestore write warning:', err);
-      // Even if network write fails, local store was updated; close modal gracefully
-      onClose();
+    } catch {
+      setErrorMessage(t('profile.edit.errorSync'));
     } finally {
       setIsSaving(false);
     }
@@ -155,7 +169,10 @@ export default function EditProfileModal({
       animationType="fade"
       onRequestClose={handleCancel}
     >
-      <View style={styles.overlay}>
+      <KeyboardAvoidingView
+        style={styles.overlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={[styles.modalCard, ThemeShadow.md]}>
           {/* Header */}
           <View style={styles.headerRow}>
@@ -167,6 +184,9 @@ export default function EditProfileModal({
               style={styles.closeBtn}
               activeOpacity={0.7}
               disabled={isSaving}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={t('profile.edit.cancel')}
             >
               <AppText size="md" color={ThemeColors.textSecondary}>✕</AppText>
             </TouchableOpacity>
@@ -196,6 +216,8 @@ export default function EditProfileModal({
                 placeholder={t('profile.edit.namePlaceholder')}
                 placeholderTextColor={ThemeColors.textMuted}
                 autoCapitalize="words"
+                maxLength={MAX_NAME_LENGTH}
+                accessibilityLabel={t('profile.edit.nameLabel')}
                 editable={!isSaving}
               />
             </View>
@@ -216,6 +238,8 @@ export default function EditProfileModal({
                         isSelected && styles.selectorPillActive,
                       ]}
                       onPress={() => setGrade(g)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: isSelected }}
                       activeOpacity={0.8}
                       disabled={isSaving}
                     >
@@ -224,7 +248,7 @@ export default function EditProfileModal({
                         weight={isSelected ? 'extrabold' : 'semibold'}
                         color={isSelected ? '#FFFFFF' : ThemeColors.textPrimary}
                       >
-                        {g} ශ්‍රේණිය
+                        {t('profile.edit.gradeOption', { n: String(g) })}
                       </AppText>
                     </TouchableOpacity>
                   );
@@ -248,6 +272,8 @@ export default function EditProfileModal({
                         isSelected && styles.selectorPillActive,
                       ]}
                       onPress={() => setAge(a)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: isSelected }}
                       activeOpacity={0.8}
                       disabled={isSaving}
                     >
@@ -256,7 +282,7 @@ export default function EditProfileModal({
                         weight={isSelected ? 'extrabold' : 'semibold'}
                         color={isSelected ? '#FFFFFF' : ThemeColors.textPrimary}
                       >
-                        අවුරුදු {a}
+                        {t('profile.edit.ageOption', { n: String(a) })}
                       </AppText>
                     </TouchableOpacity>
                   );
@@ -285,7 +311,7 @@ export default function EditProfileModal({
             />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
