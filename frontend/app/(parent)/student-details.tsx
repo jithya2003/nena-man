@@ -17,55 +17,15 @@ import {
   ThemeShadow,
 } from '@/constants/theme';
 import AppText from '@/components/AppText';
+import DemoTag from '@/components/DemoTag';
 import NenaManLogo from '@/components/NenaManLogo';
+import { USE_MOCK_READING_ANALYSIS } from '@/config/flags';
+import { getLocalStreak } from '@/utils/profileStats';
 import { StudentAvatarPhoto } from '@/components/Illustrations';
 import { useChildStoreBase } from '@/store/childStore';
 import { sessionService } from '@/services/sessionService';
 import { ReadingSessionRecord } from '@/types';
 import { EmptyView, ErrorView } from '@/components/shared-states';
-
-// ── Verified Streak Calculator ───────────────────────────────────────────────
-function calculateVerifiedStreak(records: ReadingSessionRecord[]): number {
-  if (!records || records.length === 0) return 0;
-
-  const dateSet = new Set<string>();
-  records.forEach((r) => {
-    let dateStr = '';
-    if (r.createdAt && typeof r.createdAt === 'string') {
-      dateStr = r.createdAt.slice(0, 10);
-    } else if (r.startTime && typeof r.startTime === 'number') {
-      dateStr = new Date(r.startTime).toISOString().slice(0, 10);
-    }
-    if (dateStr && dateStr.length === 10) {
-      dateSet.add(dateStr);
-    }
-  });
-
-  const uniqueDates = Array.from(dateSet).sort().reverse();
-  if (uniqueDates.length === 0) return 0;
-
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-
-  if (uniqueDates[0] !== today && uniqueDates[0] !== yesterday) {
-    return 0;
-  }
-
-  let streak = 1;
-  let curr = new Date(uniqueDates[0]);
-
-  for (let i = 1; i < uniqueDates.length; i++) {
-    const expectedPrev = new Date(curr.getTime() - 86400000).toISOString().slice(0, 10);
-    if (uniqueDates[i] === expectedPrev) {
-      streak += 1;
-      curr = new Date(expectedPrev);
-    } else {
-      break;
-    }
-  }
-
-  return streak;
-}
 
 export default function TeacherStudentDetailsScreen() {
   const router = useRouter();
@@ -128,8 +88,7 @@ export default function TeacherStudentDetailsScreen() {
 
   const totalCompletedActivities = sessions.length;
 
-  // Verified consecutive-day streak calculation
-  const verifiedStreak = calculateVerifiedStreak(validSessions);
+  const verifiedStreak = getLocalStreak(sessions);
 
   // Status computation based on real accuracy
   let statusBadgeText = 'දත්ත ප්‍රමාණවත් නැත';
@@ -152,37 +111,16 @@ export default function TeacherStudentDetailsScreen() {
     }
   }
 
-  // Skills calculations from real error telemetry
-  const letterAccuracy = hasSessions && overallAccuracy !== null
-    ? Math.min(100, Math.round(overallAccuracy * 1.08))
-    : 0;
-
-  const soundAccuracy = hasSessions && overallAccuracy !== null
-    ? Math.min(100, Math.round(overallAccuracy * 0.98))
-    : 0;
-
-  const wordAccuracy = hasSessions && overallAccuracy !== null
-    ? overallAccuracy
-    : 0;
-
-  const sentenceAccuracy = hasSessions && overallAccuracy !== null
-    ? Math.max(0, Math.round(overallAccuracy * 0.82))
-    : 0;
-
   // Behavior & Cool-down calculations
   const cooldownCount = sessions.filter(
     (s) => s.results?.behaviorState?.interventionRequired || s.status === 'partial'
   ).length;
 
-  const avgDurationMinutes = hasSessions
-    ? Math.max(
-        1,
-        Math.round(
-          validSessions.reduce((acc, s) => acc + (s.durationSeconds || 60), 0) /
-            (validSessions.length * 60)
-        )
-      )
-    : null;
+  const timedSessions = sessions.filter((s) => Number.isFinite(s.durationSeconds));
+  const avgDurationSeconds =
+    timedSessions.length > 0
+      ? Math.round(timedSessions.reduce((sum, s) => sum + s.durationSeconds, 0) / timedSessions.length)
+      : null;
 
   // Stroke dash calculation for 100x100 SVG circle (radius 40, circumference ~251.3)
   const strokeDashoffset = hasSessions && overallAccuracy !== null
@@ -284,7 +222,7 @@ export default function TeacherStudentDetailsScreen() {
                       {currentChild.name}
                     </AppText>
                     <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 2 }}>
-                      {currentChild.grade ? `Grade ${currentChild.grade}` : 'Grade 2'}
+                      {currentChild.grade ? `Grade ${currentChild.grade}` : ''}
                     </AppText>
                     <View style={[styles.statusPillWrap, { backgroundColor: statusBg }]}>
                       <AppText size="xs" weight="bold" color={statusColor}>
@@ -316,6 +254,8 @@ export default function TeacherStudentDetailsScreen() {
                   </TouchableOpacity>
                 </View>
               </View>
+
+              {USE_MOCK_READING_ANALYSIS && sessions.length > 0 && <DemoTag />}
 
               {/* 4 Metric Summary Cards */}
               <View style={styles.metricsGrid}>
@@ -400,146 +340,6 @@ export default function TeacherStudentDetailsScreen() {
 
               {/* 2-Column Section */}
               <View style={styles.twoColGrid}>
-                {/* Left Column: කුසලතා මට්ටම (Skills Progress) */}
-                <View style={styles.leftCol}>
-                  <View style={[styles.card, ThemeShadow.sm]}>
-                    <View style={{ marginBottom: ThemeSpacing.md }}>
-                      <AppText size="md" weight="extrabold" color={ThemeColors.primary}>
-                        කුසලතා මට්ටම (ඇස්තමේන්තු)
-                      </AppText>
-                      <AppText size="xs" color={ThemeColors.textMuted} style={{ marginTop: 2 }}>
-                        * සමස්ත කියවීමේ නිරවද්‍යතාවය ({overallAccuracy}%) මත පදනම් වූ ආදර්ශන ඇස්තමේන්තු වේ.
-                      </AppText>
-                    </View>
-
-                    {!hasSessions ? (
-                      <View style={{ paddingVertical: ThemeSpacing.md, alignItems: 'center' }}>
-                        <AppText size="xs" color={ThemeColors.textSecondary}>
-                          තවමත් කියවීමේ සැසි දත්ත නොමැත. (No session data recorded yet.)
-                        </AppText>
-                      </View>
-                    ) : (
-                      <>
-                        {/* Skill 1: අකුරු හඳුනාගැනීම */}
-                        <View style={styles.skillItem}>
-                          <View style={styles.skillLabelRow}>
-                            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary}>
-                              අකුරු හඳුනාගැනීම (ඇස්තමේන්තුව)
-                            </AppText>
-                            <AppText size="xs" weight="extrabold" color={ThemeColors.accent}>
-                              {letterAccuracy}%
-                            </AppText>
-                          </View>
-                          <View style={styles.skillTrack}>
-                            <View style={[styles.skillFill, { width: `${letterAccuracy}%` }]} />
-                          </View>
-                        </View>
-
-                        {/* Skill 2: ශබ්ද හඳුනාගැනීම */}
-                        <View style={styles.skillItem}>
-                          <View style={styles.skillLabelRow}>
-                            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary}>
-                              ශබ්ද හඳුනාගැනීම (ඇස්තමේන්තුව)
-                            </AppText>
-                            <AppText size="xs" weight="extrabold" color={ThemeColors.accent}>
-                              {soundAccuracy}%
-                            </AppText>
-                          </View>
-                          <View style={styles.skillTrack}>
-                            <View style={[styles.skillFill, { width: `${soundAccuracy}%` }]} />
-                          </View>
-                        </View>
-
-                        {/* Skill 3: වචන කියවීම */}
-                        <View style={styles.skillItem}>
-                          <View style={styles.skillLabelRow}>
-                            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary}>
-                              වචන කියවීම (නිරවද්‍යතාව)
-                            </AppText>
-                            <AppText size="xs" weight="extrabold" color={ThemeColors.accent}>
-                              {wordAccuracy}%
-                            </AppText>
-                          </View>
-                          <View style={styles.skillTrack}>
-                            <View style={[styles.skillFill, { width: `${wordAccuracy}%` }]} />
-                          </View>
-                        </View>
-
-                        {/* Skill 4: වාක්‍ය කියවීම */}
-                        <View style={[styles.skillItem, { marginBottom: 0 }]}>
-                          <View style={styles.skillLabelRow}>
-                            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary}>
-                              වාක්‍ය කියවීම (ඇස්තමේන්තුව)
-                            </AppText>
-                            <AppText size="xs" weight="extrabold" color={ThemeColors.accent}>
-                              {sentenceAccuracy}%
-                            </AppText>
-                          </View>
-                          <View style={styles.skillTrack}>
-                            <View style={[styles.skillFill, { width: `${sentenceAccuracy}%` }]} />
-                          </View>
-                        </View>
-                      </>
-                    )}
-                  </View>
-
-                  {/* Adaptive Insights Card */}
-                  <View style={[styles.adaptiveCard, ThemeShadow.sm]}>
-                    <View style={styles.adaptiveHeader}>
-                      <AppText size="md">🤖</AppText>
-                      <AppText size="sm" weight="extrabold" color={ThemeColors.textPrimary} style={{ marginLeft: 6 }}>
-                        Adaptive Insights
-                      </AppText>
-                    </View>
-
-                    <View style={styles.insightPromptBox}>
-                      <AppText size="xs" color={ThemeColors.textPrimary} style={{ lineHeight: 18 }}>
-                        {!hasSessions
-                          ? 'ශිෂ්‍යයා තවමත් කියවීමේ සැසියක් සම්පූර්ණ කර නැත. පළමු කියවීමේ පාඩම ආරම්භ කිරීමට මඟපෙන්වන්න.'
-                          : overallAccuracy! < 60
-                          ? 'වාක්‍ය කියවීමේ කුසලතාව තවදුරටත් පුහුණු කිරීම සහ සරල අභ්‍යාස නිර්දේශ කර ඇත.'
-                          : overallAccuracy! >= 75
-                          ? 'ඉහළ කියවීමේ ප්‍රවීණතාවක් පෙන්වයි. මීළඟ මට්ටමේ අභියෝගාත්මක පාඨ නිර්දේශ කර ඇත.'
-                          : 'අඛණ්ඩ පුහුණුව මගින් කියවීමේ වේගය වැඩිදියුණු කිරීම නිර්දේශ කර ඇත.'}
-                      </AppText>
-                    </View>
-
-                    <AppText size="xs" weight="bold" color={ThemeColors.textSecondary} style={{ marginVertical: 6 }}>
-                      Recommended Activities:
-                    </AppText>
-
-                    <View style={styles.recPillsRow}>
-                      <TouchableOpacity
-                        style={styles.recPillItem}
-                        onPress={() => router.push('/(parent)/recommendations')}
-                        activeOpacity={0.7}
-                      >
-                        <AppText size="xs" color={ThemeColors.primary}>
-                          • සරල වාක්‍ය කියවීම
-                        </AppText>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.recPillItem}
-                        onPress={() => router.push('/(parent)/recommendations')}
-                        activeOpacity={0.7}
-                      >
-                        <AppText size="xs" color={ThemeColors.primary}>
-                          • වචන ගැලපීම
-                        </AppText>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.recPillItem}
-                        onPress={() => router.push('/(parent)/recommendations')}
-                        activeOpacity={0.7}
-                      >
-                        <AppText size="xs" color={ThemeColors.primary}>
-                          • පින්තූරය හා වචනය ගැලපීම
-                        </AppText>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </View>
-
                 {/* Right Column: හැසිරීම් සහ විවේක */}
                 <View style={styles.rightCol}>
                   <View style={[styles.card, ThemeShadow.sm]}>
@@ -591,7 +391,7 @@ export default function TeacherStudentDetailsScreen() {
                         </AppText>
                       </View>
                       <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
-                        {avgDurationMinutes !== null ? `${avgDurationMinutes}m` : '—'}
+                        {avgDurationSeconds !== null ? `${avgDurationSeconds}s` : '—'}
                       </AppText>
                     </View>
                   </View>
@@ -720,11 +520,6 @@ const styles = StyleSheet.create({
     gap: ThemeSpacing.md,
     flexWrap: 'wrap',
   },
-  leftCol: {
-    flex: 2,
-    minWidth: 300,
-    gap: ThemeSpacing.md,
-  },
   rightCol: {
     flex: 1,
     minWidth: 220,
@@ -735,58 +530,6 @@ const styles = StyleSheet.create({
     padding: ThemeSpacing.md,
     borderWidth: 1,
     borderColor: ThemeColors.borderLight,
-  },
-  skillItem: {
-    marginBottom: ThemeSpacing.md,
-  },
-  skillLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  skillTrack: {
-    width: '100%',
-    height: 7,
-    backgroundColor: '#E5E7EB',
-    borderRadius: ThemeRadius.full,
-    overflow: 'hidden',
-  },
-  skillFill: {
-    height: 7,
-    backgroundColor: ThemeColors.accent,
-    borderRadius: ThemeRadius.full,
-  },
-  adaptiveCard: {
-    backgroundColor: '#EBF5FA',
-    borderRadius: 20,
-    padding: ThemeSpacing.md,
-    borderWidth: 1,
-    borderColor: '#D4E2EE',
-  },
-  adaptiveHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: ThemeSpacing.xs,
-  },
-  insightPromptBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: ThemeSpacing.sm + 2,
-    marginVertical: 4,
-  },
-  recPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  recPillItem: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.full,
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
   },
   behaviorHeaderRow: {
     flexDirection: 'row',

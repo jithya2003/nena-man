@@ -18,7 +18,9 @@ import {
   ThemeShadow,
 } from '@/constants/theme';
 import AppText from '@/components/AppText';
+import DemoTag from '@/components/DemoTag';
 import NenaManLogo from '@/components/NenaManLogo';
+import { USE_MOCK_READING_ANALYSIS } from '@/config/flags';
 import { useAuth } from '@/context/AuthContext';
 import { useChildStoreBase } from '@/store/childStore';
 import { connectionService } from '@/services/connectionService';
@@ -436,6 +438,8 @@ export default function TeacherDashboardScreen() {
                 </TouchableOpacity>
               </View>
 
+              {USE_MOCK_READING_ANALYSIS && studentsWithData.length > 0 && <DemoTag />}
+
               {/* State handling: Loading, Error, Empty, or Table */}
               {isLoading ? (
                 <View style={styles.stateCenterWrap}>
@@ -604,11 +608,11 @@ export default function TeacherDashboardScreen() {
 
                 <View style={styles.insightInnerBox}>
                   <AppText size="xs" color={ThemeColors.textPrimary} style={{ lineHeight: 18 }}>
-                    {needsAttentionCount > 0
-                      ? `සිසුන් ${needsAttentionCount} දෙනෙකු සඳහා විශේෂ කියවීමේ සහාය සහ සරල අභ්‍යාස නිර්දේශ කර ඇත.`
-                      : totalStudents > 0
-                      ? `පන්තියේ සියලුම සිසුන් සතුටුදායක ප්‍රගතියක් පෙන්වයි.`
-                      : `සිසුන් සම්බන්ධ කර ගැනීමෙන් පසු AI නිර්දේශ මෙහි දිස්වේ.`}
+                    {totalStudents === 0
+                      ? 'සිසුන් සම්බන්ධ කළ පසු ඔවුන්ගේ ප්‍රගතිය මෙහි දිස්වේ.'
+                      : studentsWithData.length === 0
+                      ? 'තවමත් දත්ත නැත.'
+                      : `දත්ත ඇති සිසුන් ${studentsWithData.length} දෙනෙකුගෙන් ${needsAttentionCount} දෙනෙකුට සහාය අවශ්‍යයි (නිරවද්‍යතාව 60% ට අඩු).`}
                   </AppText>
                 </View>
 
