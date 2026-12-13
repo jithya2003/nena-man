@@ -8,10 +8,12 @@ import React, { useEffect } from 'react';
 import { Stack, useRouter, usePathname } from 'expo-router';
 import { ThemeColors } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
+import { useDyslexiaTheme } from '@/context/ThemeContext';
 import { connectionService } from '@/services/connectionService';
 
 export default function ChildLayout() {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const { reduceMotion } = useDyslexiaTheme();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -54,7 +56,7 @@ export default function ChildLayout() {
     <Stack
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
+        animation: reduceMotion ? 'none' : 'slide_from_right',
         contentStyle: { backgroundColor: ThemeColors.background },
       }}
     />

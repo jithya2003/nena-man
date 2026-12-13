@@ -13,6 +13,7 @@ interface AccessibilitySettings {
   audioAssistance: boolean;
   soundFeedback: boolean;
   readingSpeed: number;
+  reduceMotion: boolean;
 }
 
 interface ThemeContextType extends AccessibilitySettings {
@@ -23,6 +24,7 @@ interface ThemeContextType extends AccessibilitySettings {
   setAudioAssistance: (enabled: boolean) => void;
   setSoundFeedback: (enabled: boolean) => void;
   setReadingSpeed: (speed: number) => void;
+  setReduceMotion: (enabled: boolean) => void;
   getScaledFontSize: (baseSize: number) => number;
   getLineHeight: (fontSize: number) => number;
   getLetterSpacing: () => number;
@@ -41,6 +43,7 @@ const DEFAULT_SETTINGS: AccessibilitySettings = {
   audioAssistance: true,
   soundFeedback: true,
   readingSpeed: 1,
+  reduceMotion: false,
 };
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -96,6 +99,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     saveSettings({ ...settings, readingSpeed: speed });
   }, [settings, saveSettings]);
 
+  const setReduceMotion = useCallback((enabled: boolean) => {
+    saveSettings({ ...settings, reduceMotion: enabled });
+  }, [settings, saveSettings]);
+
   const scaleMultiplier = SCALE_MULTIPLIERS[settings.fontSizeScale] || 1.0;
 
   const value = useMemo<ThemeContextType>(() => {
@@ -108,6 +115,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       setAudioAssistance,
       setSoundFeedback,
       setReadingSpeed,
+      setReduceMotion,
       getScaledFontSize: (baseSize: number) => {
         const safeBase = baseSize < 13 ? 13 : baseSize;
         return Math.round(safeBase * scaleMultiplier);
@@ -120,7 +128,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         return settings.increasedSpacing ? 1.2 : 0.4;
       },
     };
-  }, [settings, scaleMultiplier, setFontSizeScale, setFontPreference, setIncreasedSpacing, setAudioAssistance, setSoundFeedback, setReadingSpeed]);
+  }, [settings, scaleMultiplier, setFontSizeScale, setFontPreference, setIncreasedSpacing, setAudioAssistance, setSoundFeedback, setReadingSpeed, setReduceMotion]);
 
   return (
     <ThemeContext.Provider value={value}>
@@ -141,6 +149,7 @@ export function useDyslexiaTheme(): ThemeContextType {
       setAudioAssistance: () => {},
       setSoundFeedback: () => {},
       setReadingSpeed: () => {},
+      setReduceMotion: () => {},
       getScaledFontSize: (b) => Math.round(b),
       getLineHeight: (s) => Math.round(s * 1.5),
       getLetterSpacing: () => 0.4,
