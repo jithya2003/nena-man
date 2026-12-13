@@ -4,6 +4,7 @@
  */
 
 import axios from 'axios';
+import { Platform } from 'react-native';
 import type { ReadingAnalysisResult } from './types';
 
 interface BackendReadingResult extends Omit<
@@ -53,11 +54,17 @@ export async function analyzeReadingWithAI(
 
   const formData = new FormData();
 
-  formData.append('audio', {
-    uri: audioUri,
-    name: 'reading.m4a',
-    type: 'audio/mp4',
-  } as any);
+  if (Platform.OS === 'web') {
+    // Browsers need the file itself, and record WebM instead of M4A
+    const blob = await (await fetch(audioUri)).blob();
+    formData.append('audio', blob, blob.type.includes('webm') ? 'reading.webm' : 'reading.m4a');
+  } else {
+    formData.append('audio', {
+      uri: audioUri,
+      name: 'reading.m4a',
+      type: 'audio/mp4',
+    } as any);
+  }
 
   formData.append('expected_text', expectedText);
 
