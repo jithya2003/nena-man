@@ -41,7 +41,7 @@ export default function LearningActivitiesScreen() {
       cardBg: '#FFFFFF',
       badge: '⭐ නිර්දේශිතයි',
       badgePos: 'right',
-      route: '/(child)/quiz-letter',
+      route: '/(child)/letter-lesson',
     },
     {
       id: 'sound-recognition',
@@ -54,7 +54,7 @@ export default function LearningActivitiesScreen() {
       progress: 65,
       cardBg: '#FFFDF7',
       badge: null,
-      route: '/(child)/quiz-letter',
+      route: '/(child)/sound-lesson',
     },
     {
       id: 'word-matching',
@@ -67,7 +67,7 @@ export default function LearningActivitiesScreen() {
       progress: 45,
       cardBg: '#F0FDF4',
       badge: null,
-      route: '/(child)/quiz-word',
+      route: '/(child)/word-lesson',
     },
     {
       id: 'sentence-reading',
@@ -81,7 +81,7 @@ export default function LearningActivitiesScreen() {
       cardBg: '#FAF5FF',
       badge: '⭐ නිර්දේශිතයි',
       badgePos: 'right',
-      route: '/(child)/reading-comprehension',
+      route: '/(child)/sentence-lesson',
     },
     {
       id: 'speech-session',
