@@ -20,6 +20,30 @@ import { useLanguage } from '@/context/LanguageContext';
 import { recommendationService } from '@/services/recommendationService';
 import { ACTIVITY_REGISTRY } from '@/constants/activityRegistry';
 
+const FACTOR_NAMES_SI: Record<string, string> = {
+  reading_accuracy: 'කියවීමේ නිරවද්‍යතාව',
+  error_count: 'වැරදි ගණන',
+  error_rate: 'වැරදි අනුපාතය',
+  response_time_avg: 'නැවතී සිටි කාලය',
+  text_difficulty: 'පාඨයේ අපහසුතාව',
+  previous_accuracy: 'පෙර කියවීමේ නිරවද්‍යතාව',
+  accuracy_trend: 'නිරවද්‍යතාවේ වෙනස',
+  attempt_count: 'උත්සාහ ගණන',
+  current_difficulty: 'වත්මන් මට්ටම',
+  skill_id: 'පුහුණු කළ කුසලතාව',
+  behaviour_state: 'අවධානය',
+};
+
+const DIRECTION_SI = {
+  positive: 'මෙම නිර්දේශයට පක්ෂව බලපෑවේය.',
+  negative: 'මෙම නිර්දේශයට විරුද්ධව බලපෑවේය.',
+  neutral: 'විශේෂ බලපෑමක් නොමැත.',
+};
+
+function getFactorName(key: string | undefined, name: string, isSinhala: boolean): string {
+  return (isSinhala && key && FACTOR_NAMES_SI[key]) || name;
+}
+
 interface M3RecommendationCardProps {
   data: M3Response;
   showLauncher?: boolean;
@@ -35,10 +59,10 @@ export default function M3RecommendationCard({
   const { language } = useLanguage();
   const [viewMode, setViewMode] = useState<'parent' | 'clinical'>('parent');
   const [showXaiDetails, setShowXaiDetails] = useState(true);
-  const [showPeerDetails, setShowPeerDetails] = useState(false);
   const [showAllShapFeatures, setShowAllShapFeatures] = useState(false);
 
-  const parentInsight = recommendationService.getParentExplanation(data);
+  const reason = recommendationService.getSinhalaReason(data);
+  const activityName = recommendationService.getActivityName(data.nextActivityLabel, language === 'si');
 
   const isShap = Boolean(data.shapExplanation?.isShap);
   const baseProb =
@@ -48,7 +72,9 @@ export default function M3RecommendationCard({
   const predProb =
     data.shapExplanation?.predictedProbability !== undefined && data.shapExplanation?.predictedProbability !== null
       ? Math.round(data.shapExplanation.predictedProbability * 100)
-      : Math.round((data.confidence || 0.85) * 100);
+      : data.confidence !== null
+      ? Math.round(data.confidence * 100)
+      : null;
 
   const factorsToDisplay = data.xaiFactors || [];
   const allContributions = data.shapExplanation?.featureContributions || [];
@@ -116,11 +142,6 @@ export default function M3RecommendationCard({
               : 'Personalized Learning Plan'}
           </AppText>
         </View>
-        <View style={[styles.confidenceBadge, { backgroundColor: ThemeColors.surface }]}>
-          <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
-            {Math.round(data.confidence * 100)}% {language === 'si' ? 'විශ්වාසනීයත්වය' : 'Confidence'}
-          </AppText>
-        </View>
       </View>
 
       {/* View Mode Toggle (Parent-Friendly vs Detailed Educator View) */}
@@ -164,14 +185,11 @@ export default function M3RecommendationCard({
           </View>
         </View>
 
-        {/* Target Skill Pill */}
-        {data.targetPhonemeSkill && (
-          <View style={styles.skillPill}>
-            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
-              🎯 {language === 'si' ? 'ඉලක්කගත ශබ්ද පුහුණුව:' : 'Target Focus:'} {data.targetPhonemeSkill}
-            </AppText>
-          </View>
-        )}
+        <View style={styles.skillPill}>
+          <AppText size="sm" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
+            {language === 'si' ? 'ක්‍රියාකාරකම:' : 'Activity:'} {activityName}
+          </AppText>
+        </View>
       </View>
 
       {/* ── PARENT-FRIENDLY VIEW ─────────────────────────────────────────── */}
@@ -182,26 +200,14 @@ export default function M3RecommendationCard({
             <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
               <AppText size="sm">💡</AppText>
               <AppText size="xs" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6, flexShrink: 1 }}>
-                {language === 'si' ? 'මෙම පියවර තෝරාගැනීමට හේතුව:' : 'Reason for this learning step:'}
+                {language === 'si' ? 'හේතුව (අවසන් කියවීම අනුව):' : 'Reason (latest reading):'}
               </AppText>
             </View>
             <AppText size="xs" color={ThemeColors.textPrimary} style={{ lineHeight: 20 }}>
-              {language === 'si' ? parentInsight.plainLanguageReasonSi : parentInsight.plainLanguageReason}
+              {reason || (language === 'si' ? 'හේතුවක් ලැබී නැත.' : 'No reason was given.')}
             </AppText>
           </View>
 
-          {/* Actionable Home Practice Tip */}
-          <View style={styles.parentTipCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
-              <AppText size="sm">🏡</AppText>
-              <AppText size="xs" weight="extrabold" color="#9A3412" style={{ marginLeft: 6, flexShrink: 1 }}>
-                {language === 'si' ? 'අද ගෙදරදී කළ හැකි සරල අභ්‍යාසය:' : 'Actionable Home Exercise for Today:'}
-              </AppText>
-            </View>
-            <AppText size="xs" color="#7C2D12" style={{ lineHeight: 20 }}>
-              {language === 'si' ? parentInsight.homeTipSi : parentInsight.homeTip}
-            </AppText>
-          </View>
         </View>
       ) : (
         /* ── EDUCATOR & DETAILED LEARNING FACTORS VIEW ──────────────────────── */
@@ -244,7 +250,9 @@ export default function M3RecommendationCard({
                     <AppText size="xs" color={ThemeColors.textSecondary} style={styles.shrinkText}>
                       {isShap && baseProb !== null
                         ? `Base: ${baseProb}% → Pred: ${predProb}%`
-                        : `Confidence: ${predProb}%`}
+                        : predProb !== null
+                        ? `Confidence: ${predProb}%`
+                        : ''}
                     </AppText>
                   </View>
                   <AppText size="xs" color={ThemeColors.textMuted} style={styles.shapDisclaimer}>
@@ -266,7 +274,7 @@ export default function M3RecommendationCard({
                     <View key={idx} style={styles.xaiRow}>
                       <View style={styles.xaiLabelRow}>
                         <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
-                          {factor.name}
+                          {getFactorName(factor.featureKey, factor.name, language === 'si')}
                         </AppText>
                         <AppText size="xs" weight="bold" color={barColor} style={styles.shrinkText}>
                           {factor.weight}% {language === 'si' ? '(සාපේක්ෂ බලපෑම)' : '(Relative impact)'}
@@ -274,7 +282,7 @@ export default function M3RecommendationCard({
                       </View>
                       <ProgressBar value={factor.weight} color={barColor} height={6} />
                       <AppText size="xs" color={ThemeColors.textSecondary} style={styles.xaiDesc}>
-                        {factor.description}
+                        {language === 'si' ? DIRECTION_SI[factor.direction] : factor.description}
                       </AppText>
                     </View>
                   );
@@ -307,14 +315,14 @@ export default function M3RecommendationCard({
                       <View key={idx + 4} style={[styles.xaiRow, { marginTop: 4 }]}>
                         <View style={styles.xaiLabelRow}>
                           <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
-                            {feat.feature}
+                            {getFactorName(feat.featureKey, feat.feature, language === 'si')}
                           </AppText>
                           <AppText size="xs" weight="bold" color={barColor} style={styles.shrinkText}>
                             {feat.shapValue > 0 ? '+' : ''}{(feat.shapValue * 100).toFixed(1)}%
                           </AppText>
                         </View>
                         <AppText size="xs" color={ThemeColors.textSecondary} style={styles.xaiDesc}>
-                          {feat.description}
+                          {language === 'si' ? DIRECTION_SI[feat.direction] : feat.description}
                         </AppText>
                       </View>
                     );
@@ -323,45 +331,6 @@ export default function M3RecommendationCard({
             )}
           </View>
 
-          {/* 2. Peer Benchmark Section */}
-          {data.peerBenchmark && (
-            <View style={[styles.accordionContainer, { marginTop: ThemeSpacing.xs }]}>
-              <TouchableOpacity
-                style={styles.accordionHeader}
-                onPress={() => setShowPeerDetails(!showPeerDetails)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.accordionTitleRow}>
-                  <AppText size="sm">👥</AppText>
-                  <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={styles.shrinkText}>
-                    {language === 'si'
-                      ? `සම වයස් ළමුන්ගේ සැසඳීම (${data.peerBenchmark.similarityScore}% සමානතාව)`
-                      : `Peer Benchmark (${data.peerBenchmark.similarityScore}% Match)`}
-                  </AppText>
-                </View>
-                <AppText size="xs" weight="bold" color={ThemeColors.accentDark}>
-                  {showPeerDetails ? 'Hide ▲' : 'View ▼'}
-                </AppText>
-              </TouchableOpacity>
-
-              {showPeerDetails && (
-                <View style={styles.peerBody}>
-                  <View style={styles.cohortTag}>
-                    <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-                      {language === 'si' ? 'කණ්ඩායම: ' : 'Group: '}{data.peerBenchmark.cohortName}
-                    </AppText>
-                  </View>
-                  <AppText size="xs" color={ThemeColors.textPrimary} style={{ marginVertical: 4 }}>
-                    {language === 'si' ? '📈 අපේක්ෂිත ප්‍රගතිය: ' : '📈 Expected Growth: '}
-                    <AppText size="xs" weight="bold" color={ThemeColors.success}>{data.peerBenchmark.averageGrowthRate}</AppText>
-                  </AppText>
-                  <AppText size="xs" color={ThemeColors.textSecondary} style={{ fontStyle: 'italic', lineHeight: 18 }}>
-                    "{data.peerBenchmark.comparisonNote}"
-                  </AppText>
-                </View>
-              )}
-            </View>
-          )}
         </View>
       )}
 
@@ -373,7 +342,7 @@ export default function M3RecommendationCard({
               {language === 'si' ? 'නියමිත මීළඟ අභ්‍යාසය:' : 'Recommended Next Activity:'}
             </AppText>
             <AppText size="sm" weight="extrabold" color={ThemeColors.textPrimary}>
-              {data.nextActivityLabel}
+              {activityName}
             </AppText>
           </View>
           <Button
@@ -424,15 +393,6 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     marginRight: 6,
-  },
-  confidenceBadge: {
-    paddingHorizontal: ThemeSpacing.sm,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.full,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-    flexShrink: 1,
-    maxWidth: '100%',
   },
   modeToggleRow: {
     flexDirection: 'row',
@@ -496,13 +456,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ThemeColors.primaryBorder,
   },
-  parentTipCard: {
-    backgroundColor: '#FFF7ED',
-    padding: 10,
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
-    borderColor: '#FED7AA',
-  },
   clinicalContentBox: {
     marginTop: 4,
   },
@@ -552,18 +505,6 @@ const styles = StyleSheet.create({
   xaiDesc: {
     marginTop: 2,
     fontSize: 10,
-  },
-  peerBody: {
-    padding: ThemeSpacing.sm,
-    backgroundColor: ThemeColors.surface,
-  },
-  cohortTag: {
-    backgroundColor: ThemeColors.surfaceMuted,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
-    alignSelf: 'flex-start',
-    marginBottom: 4,
   },
   actionFooter: {
     marginTop: ThemeSpacing.md,

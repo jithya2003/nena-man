@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   StyleSheet,
@@ -20,192 +20,63 @@ import ProgressBar from '@/components/ProgressBar';
 import NavBar from '@/components/NavBar';
 import BottomNav from '@/components/BottomNav';
 import M3RecommendationCard from '@/components/M3RecommendationCard';
-import EmailReportModal from '@/components/EmailReportModal';
-import { sessionService } from '@/services/sessionService';
-import { recommendationService } from '@/services/recommendationService';
-import { useCurrentChild, useAuthStore } from '@/store/hooks';
+import DemoTag from '@/components/DemoTag';
+import PdfReportModal from '@/components/PdfReportModal';
+import { IS_RECOMMENDATION_DEMO, USE_MOCK_READING_ANALYSIS } from '@/config/flags';
+import { ERROR_GUIDANCE } from '@/constants/errorGuidance';
+import { useChildReport } from '@/hooks/useChildReport';
+import { useCurrentChild } from '@/store/hooks';
 import { useLanguage } from '@/context/LanguageContext';
-import type { SessionData, M3Response, ReadingSessionRecord } from '@/types';
+import { countErrors } from '@/utils/practiceHints';
+import type { BehaviorState, ErrorType } from '@/types';
+
+const ERROR_COLORS: Record<ErrorType, string> = {
+  substitution: ThemeColors.m1,
+  omission: ThemeColors.error,
+  reversal: ThemeColors.warning,
+  hesitation: ThemeColors.info,
+};
+
+const BEHAVIORS: BehaviorState[] = ['focused', 'engaged', 'frustrated', 'distracted', 'tired'];
+
+function isKnownBehavior(state: string): state is BehaviorState {
+  return BEHAVIORS.includes(state as BehaviorState);
+}
+
+/** Local calendar date, e.g. 2026-12-13. */
+function formatDate(time: number): string {
+  if (!time) return '—';
+  const date = new Date(time);
+  const pad = (n: number) => `${n}`.padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
 
 export default function ReportsScreen() {
   const router = useRouter();
   const { language } = useLanguage();
-  const [sessions, setSessions] = useState<SessionData[]>([]);
-  const [rawSessions, setRawSessions] = useState<ReadingSessionRecord[]>([]);
-  const [m3Data, setM3Data] = useState<M3Response | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [fetchError, setFetchError] = useState<string | null>(null);
-  const [isRealData, setIsRealData] = useState(false);
-  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [showReport, setShowReport] = useState(false);
   const { currentChild } = useCurrentChild();
-  const { user } = useAuthStore();
 
   const activeChildName = currentChild?.name || (language === 'si' ? 'ශිෂ්‍යයා' : 'Student');
-  const activeChildGrade = currentChild?.grade || 2;
-  const activeChildId = currentChild?.id || '';
+  const activeChildGrade = currentChild?.grade;
+  const activeChildId = currentChild?.id && currentChild.id !== 'child_default' ? currentChild.id : '';
 
-  const ERROR_DETAIL = {
-    substitution: {
-      label: language === 'si' ? 'ආදේශන දෝෂ (Substitution)' : 'Substitution Errors',
-      icon: '🔄',
-      description: language === 'si'
-        ? 'දරුවා වචනයක් වෙනුවට වෙනත් වචනයක් හෝ ශබ්දයක් ආදේශ කර කියවීම (උදා: "ගස" වෙනුවට "ගස්" කීම).'
-        : 'Child replaces a word with a different word (e.g. says "ගස්" instead of "ගස").',
-      tip: language === 'si'
-        ? '🏡 ගෙදරදී උපදෙස්: ඉලක්කගත වචනය අක්ෂර/මාත්‍රා වලට කඩා (Syllable split) වෙන වෙනම සෙමින් කියවන්න.'
-        : '🏡 Home Tip: Practice the target word in isolation with syllable split, then in short context.',
-      color: ThemeColors.m1,
-      bg: ThemeColors.m1Surface,
-      border: ThemeColors.border,
-    },
-    omission: {
-      label: language === 'si' ? 'මඟහැරීම් දෝෂ (Omission)' : 'Omission Errors',
-      icon: '❌',
-      description: language === 'si'
-        ? 'ශබ්ද නගා කියවීමේදී අකුරු, පිල්ලම් හෝ සම්පූර්ණ වචන මඟහැරීම.'
-        : 'Child skips a word or syllable while reading aloud.',
-      tip: language === 'si'
-        ? '🏡 ගෙදරදී උපදෙස්: ඇඟිල්ල හෝ පාලකය (Ruler/Finger-pointer) තබා අකුරෙන් අකුර පෙන්වමින් කියවීමට හුරු කරන්න.'
-        : '🏡 Home Tip: Use finger-pointing or a bookmark tracker to follow each character.',
-      color: ThemeColors.error,
-      bg: ThemeColors.errorSurface,
-      border: ThemeColors.errorBorder,
-    },
-    reversal: {
-      label: language === 'si' ? 'අකුරු පෙරලීම (Reversal)' : 'Reversal Errors',
-      icon: '↩️',
-      description: language === 'si'
-        ? 'කොම්බුව, ඇලපිල්ල හෝ අකුරු පිළිවෙළ මාරු කර කියවීම (උදා: කොම්බුව අකුරට පසුපසින් කියවීම).'
-        : 'Child reverses letter order or Sinhala syllable modifiers (kombuwa/al-lakuna).',
-      tip: language === 'si'
-        ? '🏡 ගෙදරදී උපදෙස්: අහසේ හෝ වැලි පිඟානක ඇඟිල්ලෙන් අකුරේ හැඩය සහ කොම්බුව මුලින් ලියන පිළිවෙල පුහුණු කරන්න.'
-        : '🏡 Home Tip: Use air-writing or sand tray tracing to reinforce the left-to-right modifier sequence.',
-      color: ThemeColors.warning,
-      bg: ThemeColors.warningSurface,
-      border: ThemeColors.warningBorder,
-    },
-    hesitation: {
-      label: language === 'si' ? 'චකිතය හා දීර්ඝ නැවතීම් (Hesitation)' : 'Hesitation & Pauses',
-      icon: '⏸️',
-      description: language === 'si'
-        ? 'වචනයක් හඳුනාගැනීමට අපහසු වී තත්පර 2කට වඩා දීර්ඝ ලෙස නිහඬව සිටීම.'
-        : 'Child pauses significantly before or during a word due to cognitive load.',
-      tip: language === 'si'
-        ? '🏡 ගෙදරදී උපදෙස්: පින්තූර ආශ්‍රිත ඉඟි ලබා දෙමින් දරුවාගේ ආත්ම විශ්වාසය නංවන්න. කියවීමට බල නොකරන්න.'
-        : '🏡 Home Tip: Reduce sentence complexity; use picture cues and praise reading attempts.',
-      color: ThemeColors.info,
-      bg: ThemeColors.infoSurface,
-      border: ThemeColors.infoBorder,
-    },
-  };
+  const { sessions, recommendation, isLoading, isCloudUnavailable } = useChildReport(activeChildId);
+  const hasErrorData = sessions.some((s) => s.results?.errorAnalysis);
+  const errorCounts = countErrors(sessions);
+  const totalErrors = Object.values(errorCounts).reduce((sum, count) => sum + count, 0);
 
-  // Dynamically calculate error counts from genuine session history
-  const dynamicErrorBreakdown = useMemo(() => {
-    const breakdown = {
-      substitution: 0,
-      omission: 0,
-      reversal: 0,
-      hesitation: 0,
-    };
-
-    rawSessions.forEach((s) => {
-      const err = s.results?.errorAnalysis;
-      if (err) {
-        if (typeof err.hesitationCount === 'number') {
-          breakdown.hesitation += err.hesitationCount;
-        }
-        if (Array.isArray(err.errors)) {
-          err.errors.forEach((e) => {
-            const t = (e.type || '').toLowerCase();
-            if (t.includes('substitution') || t === 'sub') {
-              breakdown.substitution += 1;
-            } else if (t.includes('omission') || t === 'omi') {
-              breakdown.omission += 1;
-            } else if (t.includes('reversal') || t === 'rev') {
-              breakdown.reversal += 1;
-            } else if (t.includes('hesitation') || t === 'pause') {
-              breakdown.hesitation += 1;
-            }
-          });
-        }
-      }
-    });
-
-    return breakdown;
-  }, [rawSessions]);
-
-  const totalErrors = useMemo(() => {
-    return Object.values(dynamicErrorBreakdown).reduce((a, b) => a + b, 0);
-  }, [dynamicErrorBreakdown]);
-
-  useEffect(() => {
-    let isMounted = true;
-    async function loadSessions() {
-      if (!activeChildId || activeChildId === 'child_default') {
-        if (isMounted) {
-          setSessions([]);
-          setRawSessions([]);
-          setM3Data(null);
-          setIsRealData(false);
-          setIsLoading(false);
-        }
-        return;
-      }
-      try {
-        setIsLoading(true);
-        setFetchError(null);
-        // Clear previous student's data immediately so it cannot appear under another student's name
-        setSessions([]);
-        setRawSessions([]);
-        setM3Data(null);
-        setIsRealData(false);
-
-        const records = await sessionService.getChildSessions(activeChildId, 15);
-        if (!isMounted) return;
-
-        if (records && records.length > 0) {
-          const mapped = records.map((r) => sessionService.toSessionData(r));
-          setSessions(mapped);
-          setRawSessions(records);
-          setIsRealData(true);
-
-          const rec = await recommendationService.getNextRecommendation(activeChildId, records[0]);
-          if (isMounted) setM3Data(rec);
-        } else {
-          setSessions([]);
-          setRawSessions([]);
-          setIsRealData(false);
-          const rec = await recommendationService.getNextRecommendation(activeChildId, null);
-          if (isMounted) setM3Data(rec);
-        }
-      } catch (err: any) {
-        if (isMounted) {
-          console.warn('[ReportsScreen] Error loading real sessions:', err);
-          setFetchError(
-            err?.message ||
-              (language === 'si'
-                ? 'සැසි දත්ත ලබාගැනීමට නොහැකි විය.'
-                : 'Failed to load session data.')
-          );
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    }
-    loadSessions();
-    return () => {
-      isMounted = false;
-    };
-  }, [activeChildId]);
+  // "No data yet" would be wrong when the data could not be read
+  const noDataText = isCloudUnavailable
+    ? (language === 'si' ? 'දත්ත ලබාගත නොහැකි විය.' : 'The data could not be loaded.')
+    : (language === 'si' ? 'තවමත් දත්ත නැත' : 'No data yet');
 
   return (
     <SafeAreaView style={styles.container}>
       {/* Universal Top Navigation */}
       <NavBar
-        title={language === 'si' ? 'සායනික කියවීමේ වාර්තාව' : 'Clinical Reading Report'}
-        subtitle={`${activeChildName} · ${sessions.length} ${language === 'si' ? 'සැසි' : 'Sessions'} ${isRealData ? (language === 'si' ? '(සජීවී දත්ත)' : '(Live Sync)') : ''}`}
+        title={language === 'si' ? 'කියවීමේ වාර්තාව' : 'Reading Report'}
+        subtitle={activeChildName}
         showBack={true}
         fallbackRoute="/(parent)/dashboard"
         showSettings={true}
@@ -225,7 +96,7 @@ export default function ReportsScreen() {
               {activeChildName} — {language === 'si' ? 'ප්‍රගති වාර්තාව' : 'Progress Report'}
             </AppText>
             <AppText size="xs" color={ThemeColors.textSecondary}>
-              {activeChildGrade} {language === 'si' ? 'ශ්‍රේණිය · මව්භාෂාව: සිංහල' : 'Grade · Sinhala Dyslexia Support'}
+              {activeChildGrade ? (language === 'si' ? `${activeChildGrade} ශ්‍රේණිය` : `Grade ${activeChildGrade}`) : ''}
             </AppText>
           </View>
           <TouchableOpacity
@@ -248,184 +119,164 @@ export default function ReportsScreen() {
               </View>
               <View style={{ marginLeft: 10, flex: 1, minWidth: 0 }}>
                 <AppText size="sm" weight="extrabold" color="#0B7A44">
-                  {language === 'si' ? 'සතිපතා / මාසික PDF වාර්තාව' : 'Weekly / Monthly PDF Report'}
+                  {language === 'si' ? 'PDF වාර්තාව' : 'PDF Report'}
                 </AppText>
                 <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 2, lineHeight: 17 }}>
                   {language === 'si'
-                    ? 'දරුවාගේ සම්පූර්ණ ප්‍රගතිය PDF ලෙස බාගත කරගන්න හෝ ඊමේල් ලිපිනයට ස්වයංක්‍රීයව යවා ගන්න.'
-                    : 'Download full progress report as PDF or auto-dispatch to parent/teacher inbox.'}
+                    ? 'පසුගිය දින 7 හෝ දින 30 තුළ කියවීම් PDF ලෙස බාගන්න.'
+                    : 'Download the readings of the last 7 or 30 days as a PDF.'}
                 </AppText>
               </View>
             </View>
 
             <TouchableOpacity
               style={styles.openPdfModalBtn}
-              onPress={() => setShowEmailModal(true)}
+              onPress={() => setShowReport(true)}
               activeOpacity={0.8}
             >
               <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                📧 {language === 'si' ? 'වාර්තාව ලබාගන්න' : 'Get PDF Report'}
+                {language === 'si' ? 'PDF බාගන්න' : 'Download PDF'}
               </AppText>
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* ── M3 Adaptive Recommendation & XAI Guidance ──────────────── */}
+        {/* ── M3 recommendation ──────────────── */}
         <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary} style={styles.sectionTitle}>
-          🧠 {language === 'si' ? 'AI අනුවර්තී මගපෙන්වීම සහ XAI විග්‍රහය' : 'AI Adaptive Recommendation & Explainable AI'}
+          {language === 'si' ? 'ඊළඟට කළ යුතු ක්‍රියාකාරකම' : 'Next Recommended Activity'}
         </AppText>
-        {m3Data ? (
-          <M3RecommendationCard data={m3Data} showLauncher={false} />
+        {recommendation?.status === 'ok' && IS_RECOMMENDATION_DEMO && <DemoTag />}
+        {recommendation?.status === 'ok' ? (
+          <M3RecommendationCard data={recommendation.data} showLauncher={false} />
         ) : (
           <Card style={styles.emptyCard}>
-            <AppText size="xs" color={ThemeColors.textSecondary} style={{ textAlign: 'center' }}>
-              {isLoading
+            <AppText size="sm" color={ThemeColors.textSecondary} style={{ textAlign: 'center' }}>
+              {activeChildId && !recommendation
                 ? (language === 'si' ? 'නිර්දේශ සූදානම් කරමින් පවතී...' : 'Preparing recommendations...')
-                : (language === 'si' ? 'නිර්දේශ පූරණය කිරීමට දත්ත ප්‍රමාණවත් නැත.' : 'Insufficient data to compute recommendation.')}
+                : recommendation?.status === 'unavailable'
+                ? (language === 'si' ? 'නිර්දේශය ලබාගත නොහැකි විය.' : 'The recommendation could not be loaded.')
+                : noDataText}
             </AppText>
           </Card>
         )}
 
-        {/* Error Deep-Dive */}
+        {/* Reading errors */}
         <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary} style={styles.sectionTitle}>
-          📊 {language === 'si' ? 'දෝෂ වර්ගීකරණය සහ ගෙදරදී කළ හැකි අභ්‍යාස' : 'Error Classification & Home Intervention Tips'}
+          {language === 'si' ? 'කියවීමේ වැරදි සහ පොදු උපදෙස්' : 'Reading Errors & General Tips'}
         </AppText>
-        {(
-          Object.entries(ERROR_DETAIL) as [
-            keyof typeof ERROR_DETAIL,
-            (typeof ERROR_DETAIL)[keyof typeof ERROR_DETAIL],
-          ][]
-        ).map(([key, meta]) => {
-          const count = dynamicErrorBreakdown[key] ?? 0;
-          return (
-            <Card
-              key={key}
-              style={[
-                styles.errorDetailCard,
-                { borderLeftWidth: 4, borderLeftColor: meta.color },
-              ]}
-            >
-              <View style={styles.errorDetailHeader}>
-                <View
-                  style={[
-                    styles.errorDetailBadge,
-                    { backgroundColor: meta.bg, borderColor: meta.border },
-                  ]}
-                >
-                  <AppText size="sm">{meta.icon}</AppText>
-                  <AppText size="xs" weight="bold" color={meta.color} style={{ flexShrink: 1 }}>
-                    {meta.label}
+        {hasErrorData && USE_MOCK_READING_ANALYSIS && <DemoTag />}
+        {!hasErrorData ? (
+          <Card style={styles.emptyCard}>
+            <AppText size="sm" color={ThemeColors.textSecondary} style={{ textAlign: 'center' }}>
+              {isLoading ? (language === 'si' ? 'පූරණය වෙමින් පවතී...' : 'Loading...') : noDataText}
+            </AppText>
+          </Card>
+        ) : (
+          (Object.keys(ERROR_GUIDANCE) as ErrorType[]).map((type) => {
+            const text = ERROR_GUIDANCE[type][language === 'si' ? 'si' : 'en'];
+            const color = ERROR_COLORS[type];
+            return (
+              <Card
+                key={type}
+                style={[styles.errorDetailCard, { borderLeftWidth: 4, borderLeftColor: color }]}
+              >
+                <View style={styles.errorDetailHeader}>
+                  <AppText size="sm" weight="bold" color={color} style={{ flexShrink: 1 }}>
+                    {ERROR_GUIDANCE[type].icon} {text.label}
+                  </AppText>
+                  <AppText size="xl" weight="extrabold" color={color}>
+                    {errorCounts[type]}
                   </AppText>
                 </View>
-                <AppText size="xl" weight="extrabold" color={meta.color}>
-                  {count}
+                <ProgressBar
+                  value={totalErrors > 0 ? (errorCounts[type] / totalErrors) * 100 : 0}
+                  color={color}
+                  height={6}
+                />
+                <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: ThemeSpacing.sm }}>
+                  {text.description}
                 </AppText>
-              </View>
-              <ProgressBar
-                value={totalErrors > 0 ? (count / totalErrors) * 100 : 0}
-                color={meta.color}
-                height={6}
-              />
-              <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: ThemeSpacing.sm, lineHeight: 18 }}>
-                {meta.description}
-              </AppText>
-              <View style={styles.tipBox}>
-                <AppText size="xs" color="#9A3412" style={{ flex: 1, lineHeight: 18, fontWeight: '600' }}>
-                  {meta.tip}
-                </AppText>
-              </View>
-            </Card>
-          );
-        })}
+                {errorCounts[type] > 0 && (
+                  <View style={styles.tipBox}>
+                    <AppText size="xs" weight="bold" color="#9A3412" style={{ flex: 1 }}>
+                      {language === 'si' ? 'පොදු උපදෙස' : 'General tip'}: {text.tip}
+                    </AppText>
+                  </View>
+                )}
+              </Card>
+            );
+          })
+        )}
 
         {/* Session-by-Session Breakdown */}
         <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary} style={styles.sectionTitle}>
-          📜 {language === 'si' ? 'සැසි අනුව විස්තරාත්මක ඉතිහාසය' : 'Session History'} {isRealData && (language === 'si' ? '☁️ (සජීවී වාර්තා)' : '☁️ (Live Synced)')}
+          {language === 'si' ? 'කියවීම් ඉතිහාසය' : 'Reading History'}
         </AppText>
 
-        {isLoading ? (
+        {sessions.length > 0 && USE_MOCK_READING_ANALYSIS && <DemoTag />}
+        {sessions.length === 0 ? (
           <Card style={styles.emptyCard}>
             <AppText size="sm" color={ThemeColors.textSecondary} style={{ textAlign: 'center' }}>
-              ⏳ {language === 'si' ? 'සැසි වාර්තා ලබාගනිමින් පවතී...' : 'Loading session records...'}
+              {isLoading ? (language === 'si' ? 'පූරණය වෙමින් පවතී...' : 'Loading...') : noDataText}
             </AppText>
           </Card>
-        ) : fetchError ? (
-          <Card style={[styles.emptyCard, { borderColor: '#FECACA', backgroundColor: '#FEF2F2' }]}>
-            <AppText size="sm" weight="bold" color="#DC2626" style={{ textAlign: 'center' }}>
-              ⚠️ {fetchError}
-            </AppText>
-          </Card>
-        ) : sessions.length > 0 ? (
-          sessions.map((s) => (
-            <Card key={s.id} style={styles.sessionCard}>
-              <View style={styles.sessionHeader}>
-                <AppText size="sm" weight="bold" color={ThemeColors.textPrimary}>
-                  {s.date}
-                </AppText>
-                <BehaviorBadge state={s.behaviorState} />
-              </View>
-              <View style={styles.sessionStats}>
-                <View style={styles.sessionStat}>
-                  <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
-                    {s.accuracy}%
-                  </AppText>
-                  <AppText size="xs" color={ThemeColors.textMuted}>
-                    {language === 'si' ? 'නිරවද්‍යතාව' : 'Accuracy'}
-                  </AppText>
-                </View>
-                <View style={styles.sessionStat}>
-                  <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
-                    {s.errorCount}
-                  </AppText>
-                  <AppText size="xs" color={ThemeColors.textMuted}>
-                    {language === 'si' ? 'දෝෂ ගණන' : 'Errors'}
-                  </AppText>
-                </View>
-                <View style={styles.sessionStat}>
-                  <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
-                    {Math.round(s.durationSeconds / 60)}m
-                  </AppText>
-                  <AppText size="xs" color={ThemeColors.textMuted}>
-                    {language === 'si' ? 'කාලය' : 'Duration'}
-                  </AppText>
-                </View>
-                <View style={styles.sessionStat}>
-                  <AppText size="sm">{'⭐'.repeat(Math.max(0, s.starsEarned || 0))}</AppText>
-                  <AppText size="xs" color={ThemeColors.textMuted}>
-                    {language === 'si' ? 'තරු' : 'Stars'}
-                  </AppText>
-                </View>
-              </View>
-            </Card>
-          ))
         ) : (
-          <Card style={styles.emptyCard}>
-            <AppText size="lg" style={{ textAlign: 'center', marginBottom: 6 }}>
-              📖
-            </AppText>
-            <AppText size="sm" weight="extrabold" color={ThemeColors.textPrimary} style={{ textAlign: 'center' }}>
-              {language === 'si' ? 'තවමත් කියවීමේ සැසි වාර්තා වී නොමැත' : 'No Reading Sessions Recorded Yet'}
-            </AppText>
-            <AppText size="xs" color={ThemeColors.textSecondary} style={{ textAlign: 'center', marginTop: 4, lineHeight: 18 }}>
-              {language === 'si'
-                ? 'මෙම ශිෂ්‍යයා කියවීමේ අභ්‍යාස සම්පූර්ණ කළ පසු, දෝෂ විග්‍රහය සහ සායනික වාර්තා මෙහි ස්වයංක්‍රීයව දිස්වනු ඇත.'
-                : 'Once this student completes reading exercises, detailed error telemetry and clinical insights will appear here.'}
-            </AppText>
-          </Card>
+          sessions.map((s) => {
+            const analysis = s.results?.errorAnalysis;
+            const behavior = s.results?.behaviorState?.behavioralState;
+            const values = [
+              {
+                label: language === 'si' ? 'නිරවද්‍යතාව' : 'Accuracy',
+                value: Number.isFinite(s.overallAccuracy) ? `${Math.round(s.overallAccuracy!)}%` : '—',
+              },
+              {
+                label: language === 'si' ? 'වැරදි' : 'Errors',
+                value: `${analysis?.errorCount ?? analysis?.errors?.length ?? '—'}`,
+              },
+              {
+                label: language === 'si' ? 'තත්පර' : 'Seconds',
+                value: Number.isFinite(s.durationSeconds) ? `${Math.round(s.durationSeconds)}` : '—',
+              },
+              {
+                label: language === 'si' ? 'තරු' : 'Stars',
+                value: `${s.starsEarned ?? '—'}`,
+              },
+            ];
+            return (
+              <Card key={s.sessionId} style={styles.sessionCard}>
+                <View style={styles.sessionHeader}>
+                  <AppText size="sm" weight="bold" color={ThemeColors.textPrimary}>
+                    {formatDate(s.startTime || Date.parse(s.createdAt))}
+                  </AppText>
+                  {behavior && isKnownBehavior(behavior) && <BehaviorBadge state={behavior} />}
+                </View>
+                <View style={styles.sessionStats}>
+                  {values.map(({ label, value }) => (
+                    <View key={label} style={styles.sessionStat}>
+                      <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
+                        {value}
+                      </AppText>
+                      <AppText size="xs" color={ThemeColors.textMuted}>
+                        {label}
+                      </AppText>
+                    </View>
+                  ))}
+                </View>
+              </Card>
+            );
+          })
         )}
 
         <View style={{ height: ThemeSpacing.xl }} />
       </ScrollView>
 
-      {/* ── EMAIL REPORT MODAL ── */}
-      <EmailReportModal
-        visible={showEmailModal}
-        onClose={() => setShowEmailModal(false)}
+      <PdfReportModal
+        visible={showReport}
+        onClose={() => setShowReport(false)}
         childId={activeChildId}
         childName={activeChildName}
         grade={activeChildGrade}
-        sessions={rawSessions}
-        m3Recommendation={m3Data || undefined}
+        recommendation={recommendation || (activeChildId ? null : { status: 'no_data', data: null })}
       />
 
       {/* Universal Parent Bottom Navigation */}
@@ -523,17 +374,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 6,
-  },
-  errorDetailBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    maxWidth: '100%',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
     gap: 6,
   },
   tipBox: {

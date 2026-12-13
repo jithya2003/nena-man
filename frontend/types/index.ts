@@ -231,7 +231,8 @@ export interface M3Response {
   nextActivityLabel: string;
   targetPhonemeSkill: string;
   rationale: string | string[];
-  confidence: number;
+  /** 0 to 1, or null when the engine gave none. */
+  confidence: number | null;
   xaiFactors: XAIFactor[];
   shapExplanation?: SHAPExplanation;
   peerBenchmark?: PeerBenchmark;

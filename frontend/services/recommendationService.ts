@@ -1,227 +1,142 @@
 /**
  * nena-man · frontend/services/recommendationService.ts
- * Module 3: Adaptive Learning Recommendation Engine & Explainable AI (XAI) Service.
+ * Module 3: Adaptive Learning Recommendation Engine client for the parent and teacher screens.
  *
- * Implements the client-side interface for M3 recommendations.
- * Architecture:
- *   - When EXPO_PUBLIC_USE_MOCK_RECOMMENDATION !== 'false', computes adaptive
- *     recommendations locally using multi-signal telemetry (M1 accuracy, M2 text
- *     complexity, M4 engagement & voice pauses) with dual-mode explainability
- *     (Parent-Friendly Guidance & Clinical Feature Importances).
- *   - When backend models are deployed, seamlessly switches to Flask endpoint
- *     POST /api/v1/recommendation/next without requiring UI changes.
+ * Nothing here is invented on the device:
+ *   - Live mode asks the Flask engine (POST /api/v1/recommendation/next), sending only values
+ *     that were recorded for the child.
+ *   - Mock mode returns the demo recommendation saved with the child's latest session.
+ *   - Without enough recorded data, or when the engine cannot be reached, there is no
+ *     recommendation and the result says why.
  */
 
 import axios from 'axios';
-import type {
-  M3Response,
-  ReadingSessionRecord,
-  DifficultyTransition,
-  XAIFactor,
-} from '@/types';
-import { MOCK_M3_RESPONSE } from '@/mock/data';
+import { USE_MOCK_RECOMMENDATION } from '@/config/flags';
+import type { M3Response, ReadingSessionRecord, XAIFactor } from '@/types';
 
-const USE_MOCK =
-  process.env.EXPO_PUBLIC_USE_MOCK_RECOMMENDATION !== 'false';
-const RAW_API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:5000';
+const RAW_API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 const API_BASE_URL = RAW_API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
-export interface ParentRecommendationInsight {
-  title: string;
-  recommendation: DifficultyTransition;
-  plainLanguageReason: string;
-  plainLanguageReasonSi: string;
-  homeTip: string;
-  homeTipSi: string;
-  targetSkill: string;
-  confidencePercent: number;
+export type RecommendationResult =
+  | { status: 'ok'; data: M3Response }
+  /** No session has the values the engine needs. */
+  | { status: 'no_data'; data: null }
+  /** The engine could not be reached or gave no usable answer. */
+  | { status: 'unavailable'; data: null };
+
+const NO_DATA: RecommendationResult = { status: 'no_data', data: null };
+const UNAVAILABLE: RecommendationResult = { status: 'unavailable', data: null };
+
+function toLines(rationale: string | string[] | null | undefined): string[] {
+  const lines = Array.isArray(rationale) ? rationale : [rationale];
+  return lines.filter((line): line is string => Boolean(line && line.trim()));
+}
+
+function getErrorCount(session: ReadingSessionRecord): number | null {
+  const analysis = session.results?.errorAnalysis;
+  if (Number.isFinite(analysis?.errorCount)) return analysis!.errorCount;
+  return Array.isArray(analysis?.errors) ? analysis!.errors.length : null;
+}
+
+function getSavedRecommendation(sessions: ReadingSessionRecord[]): RecommendationResult {
+  const saved = sessions.find((s) => s.results?.recommendation?.nextActivity)?.results
+    .recommendation;
+  if (!saved) return NO_DATA;
+  return {
+    status: 'ok',
+    data: {
+      recommendation: saved.difficultyAction,
+      nextActivityId: saved.nextActivityId || '',
+      nextActivityLabel: saved.nextActivity,
+      targetPhonemeSkill: '',
+      rationale: toLines(saved.rationale),
+      confidence: null,
+      xaiFactors: saved.xaiFactors || [],
+      shapExplanation: saved.shapExplanation || undefined,
+    },
+  };
 }
 
 export const recommendationService = {
-  /**
-   * Fetch next adaptive recommendation for a child based on their latest session.
-   */
+  /** @param sessions One child's sessions, newest first, as getChildSessions returns them. */
   async getNextRecommendation(
     childId: string,
-    latestSession?: ReadingSessionRecord | null
-  ): Promise<M3Response> {
-    if (!USE_MOCK) {
-      try {
-        const payload = {
+    sessions: ReadingSessionRecord[]
+  ): Promise<RecommendationResult> {
+    if (USE_MOCK_RECOMMENDATION) return getSavedRecommendation(sessions);
+
+    // The engine fills in missing accuracy (80%) and error counts itself and then quotes them
+    // in its reason, so it is only asked when both were recorded.
+    const measured = sessions.filter(
+      (s) => Number.isFinite(s.overallAccuracy) && getErrorCount(s) !== null
+    );
+    const latest = measured[0];
+    if (!latest) return NO_DATA;
+
+    const pause = latest.results?.errorAnalysis?.pauseDuration;
+    const difficulty = latest.results?.textDifficulty?.difficultyLevel;
+    const behavior = latest.results?.behaviorState?.behavioralState;
+    const hasPause = Number.isFinite(pause);
+
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/api/v1/recommendation/next`,
+        {
           child_id: childId,
-          speech_errors: latestSession?.results?.errorAnalysis || {},
-          text_difficulty: latestSession?.results?.textDifficulty?.difficultyLevel || 'medium',
-          behavior_state: latestSession?.results?.behaviorState?.behavioralState || 'focused',
-          response_latency_ms: (latestSession?.results?.errorAnalysis?.pauseDuration || 1.2) * 1000,
-        };
+          // As fractions: the engine reads any value up to 1 as a fraction
+          reading_accuracy: latest.overallAccuracy! / 100,
+          previous_accuracy: measured[1] ? measured[1].overallAccuracy! / 100 : undefined,
+          error_count: getErrorCount(latest),
+          text_difficulty: difficulty || undefined,
+          behavior_state: behavior || undefined,
+          response_latency_ms: hasPause ? pause! * 1000 : undefined,
+        },
+        { timeout: 7000 }
+      );
 
-        const res = await axios.post(`${API_BASE_URL}/api/v1/recommendation/next`, payload, {
-          timeout: 7000,
-        });
+      const raw = res.data;
+      if (!raw?.recommendation || !raw?.nextActivityLabel) return UNAVAILABLE;
 
-        if (res.data) {
-          const raw = res.data;
-          const rationaleStr = Array.isArray(raw.rationale)
-            ? raw.rationale.join(' ')
-            : (raw.rationale || '');
+      // Factors the engine worked out from its own default values say nothing about this child
+      const assumed = new Set<string | undefined>(['skill_id', 'attempt_count']);
+      if (!hasPause) assumed.add('response_time_avg');
+      if (!difficulty) assumed.add('text_difficulty').add('current_difficulty');
+      if (!behavior) assumed.add('behaviour_state');
+      if (!measured[1]) assumed.add('previous_accuracy').add('accuracy_trend');
 
-          return {
-            recommendation: raw.difficultyAction || raw.recommendation || 'Maintain',
-            difficultyAction: raw.difficultyAction || raw.recommendation || 'Maintain',
-            nextActivityId: raw.nextActivityId || raw.next_activity_id || 'quiz_w_01',
-            nextActivityLabel: raw.nextActivityLabel || 'Recommended Learning Activity',
-            targetPhonemeSkill: raw.targetPhonemeSkill || 'Sinhala Reading Skill',
-            rationale: rationaleStr,
-            confidence: raw.confidence ?? 0.85,
-            xaiFactors: raw.xaiFactors || [],
-            shapExplanation: raw.shapExplanation || null,
-            peerBenchmark: {
-              cohortName: 'ශ්‍රේණිය 2 — සිංහල කියවීමේ සම වයස් කණ්ඩායම',
-              similarityScore: 86,
-              averageGrowthRate: '+14% වර්ධනයක් (පසුගිය සති 2 තුළ)',
-              comparisonNote: 'සම වයස් සිසුන් අතරින් 74% ක්ම මෙම අභ්‍යාසය මගින් සාර්ථක ප්‍රතිඵල ලබා ඇත.',
-            },
-            roadmapStages: MOCK_M3_RESPONSE.roadmapStages,
-            skillDimensions: MOCK_M3_RESPONSE.skillDimensions,
-          };
-        }
-      } catch (apiErr) {
-        console.warn('[recommendationService] Live API request failed, falling back to local adaptive generator:', apiErr);
-      }
+      return {
+        status: 'ok',
+        data: {
+          recommendation: raw.recommendation,
+          difficultyAction: raw.recommendation,
+          nextActivityId: raw.nextActivityId || '',
+          nextActivityLabel: raw.nextActivityLabel,
+          targetPhonemeSkill: raw.targetPhonemeSkill || '',
+          rationale: toLines(raw.rationale),
+          confidence: Number.isFinite(raw.confidence) ? raw.confidence : null,
+          xaiFactors: ((raw.xaiFactors || []) as XAIFactor[]).filter(
+            (factor) => !assumed.has(factor.featureKey)
+          ),
+          shapExplanation: raw.shapExplanation || undefined,
+        },
+      };
+    } catch (err) {
+      console.warn('[recommendationService] Engine request failed:', err);
+      return UNAVAILABLE;
     }
-
-    // Adaptive generator based on session telemetry
-    return this.generateAdaptiveResponse(latestSession);
   },
 
-  /**
-   * Synthesizes realistic M3 output tailored to the child's actual reading telemetry.
-   */
-  generateAdaptiveResponse(session?: ReadingSessionRecord | null): M3Response {
-    if (!session) {
-      return MOCK_M3_RESPONSE;
-    }
-
-    const accuracy = session.overallAccuracy ?? session.results.errorAnalysis?.accuracy ?? 80;
-    const errorCount = session.results.errorAnalysis?.errorCount ?? 1;
-    const errors = session.results.errorAnalysis?.errors || [];
-    const hesitationCount = session.results.errorAnalysis?.hesitationCount ?? 1;
-    const behavior = session.results.behaviorState?.behavioralState || 'focused';
-
-    // Decide difficulty transition based on rule-based multi-signal fusion (pre-ML proxy)
-    let transition: DifficultyTransition = 'Maintain';
-    let nextActivityId = 'act_02';
-    let nextActivityLabel = 'Level 2 Syllable & Long Vowel Practice';
-    let targetSkill = 'ස්වර දිගු කිරීම් (Long Vowels: ඩා, පා, මා)';
-    let rationale = 'Consistent performance above 80% accuracy. Recommend targeted practice on long vowel sounds.';
-
-    // Check specific error patterns
-    const hasReversal = errors.some((e) => e.type === 'reversal');
-    const hasSubstitution = errors.some((e) => e.type === 'substitution');
-
-    if (accuracy < 60 || hesitationCount >= 3 || behavior === 'frustrated') {
-      transition = 'Decrease';
-      nextActivityId = 'act_01';
-      nextActivityLabel = 'Picture-Supported Word Building (L1)';
-      targetSkill = 'පින්තූර ආශ්‍රිත වචන හඳුනාගැනීම (Visual Word Association)';
-      rationale = 'Cognitive load is currently elevated with multiple hesitations. Reducing complexity and activating visual picture scaffolding to restore confidence.';
-    } else if (accuracy >= 88 && errorCount <= 1 && behavior === 'focused') {
-      transition = 'Increase';
-      nextActivityId = 'act_04';
-      nextActivityLabel = 'Short Story Comprehension & Fluency (L3)';
-      targetSkill = 'කෙටි ඡේද කියවීම සහ අවබෝධය (Passage Reading)';
-      rationale = 'High reading accuracy (≥88%) and high engagement detected. Ready for paragraph-level progression with multi-syllable vocabulary.';
-    } else if (hasReversal) {
-      transition = 'Maintain';
-      nextActivityId = 'act_03';
-      nextActivityLabel = 'Kombuwa & Al-Lakuna Order Mastery';
-      targetSkill = 'කොම්බුව සහ ඇලපිල්ල පිහිටීම (Vowel Modifier Sequencing)';
-      rationale = 'Letter and diacritic sequencing errors detected. Reinforcing modifier stroke order before advancing difficulty.';
-    } else if (hasSubstitution) {
-      transition = 'Maintain';
-      nextActivityId = 'act_02';
-      nextActivityLabel = 'Phoneme Discrimination (ර/ල & ත/ට)';
-      targetSkill = 'අක්ෂර උච්චාරණ විභේදනය (Consonant Discrimination)';
-      rationale = 'Mild word substitutions observed. Maintain level while targeting minimal word pair discrimination.';
-    }
-
-    const xaiFactors: XAIFactor[] = [
-      {
-        name: 'උච්චාරණ නිරවද්‍යතාව (Speech Accuracy)',
-        weight: Math.min(100, Math.round(accuracy)),
-        direction: accuracy >= 75 ? 'positive' : 'negative',
-        description: `සැසියේ නිරවද්‍යතාවය ${accuracy}% කි.`,
-      },
-      {
-        name: 'කියවීමේ චකිතය (Cognitive Hesitation)',
-        weight: Math.min(100, Math.max(15, hesitationCount * 25)),
-        direction: hesitationCount <= 1 ? 'positive' : 'negative',
-        description: `වචන කියවීමේදී සිදු වූ නැවතීම් ${hesitationCount} කි.`,
-      },
-      {
-        name: 'අවධානය සහ මානසික තත්ත්වය (Engagement)',
-        weight: session.results.behaviorState?.engagementScore ?? (behavior === 'focused' ? 88 : 65),
-        direction: behavior === 'focused' ? 'positive' : 'neutral',
-        description: `දරුවාගේ ක්‍රියාකාරී සහභාගීත්වය (${behavior}).`,
-      },
-      {
-        name: 'පාඨයේ භාෂාමය සංකීර්ණතාව (Text Complexity)',
-        weight: 60,
-        direction: 'neutral',
-        description: 'වාක්‍යයේ අක්ෂර සංඛ්‍යාව සහ පිල්ලම් බහුලතාව.',
-      },
-    ];
-
-    return {
-      recommendation: transition,
-      nextActivityId,
-      nextActivityLabel,
-      targetPhonemeSkill: targetSkill,
-      rationale,
-      confidence: 0.89,
-      xaiFactors,
-      peerBenchmark: {
-        cohortName: 'ශ්‍රේණිය 2 — සිංහල කියවීමේ සම වයස් කණ්ඩායම',
-        similarityScore: 86,
-        averageGrowthRate: '+14% වර්ධනයක් (පසුගිය සති 2 තුළ)',
-        comparisonNote: 'සම වයස් සිසුන් අතරින් 74% ක්ම මෙම අභ්‍යාසය මගින් සාර්ථක ප්‍රතිඵල ලබා ඇත.',
-      },
-      roadmapStages: MOCK_M3_RESPONSE.roadmapStages,
-      skillDimensions: MOCK_M3_RESPONSE.skillDimensions,
-    };
+  /** The engine's own reason, or null when it gave none in Sinhala. */
+  getSinhalaReason(data: M3Response): string | null {
+    const lines = toLines(data.rationale).filter((line) => /[඀-෿]/.test(line));
+    return lines.length > 0 ? lines.join(' ') : null;
   },
 
-  /**
-   * Generates a plain-language explanation specifically written for parents.
-   */
-  getParentExplanation(m3: M3Response): ParentRecommendationInsight {
-    let title = 'සාමාන්‍ය අභ්‍යාස මට්ටම පවත්වා ගැනීම';
-    let plainReasonEn = Array.isArray(m3.rationale) ? m3.rationale.join(' ') : (m3.rationale || '');
-    let plainReasonSi = 'දරුවාගේ වත්මන් කියවීමේ මට්ටම හොඳින් පවත්වා ගෙන යමින් අසීරු අකුරු ශබ්ද තහවුරු කිරීම සුදුසුය.';
-    let homeTipEn = 'Practice reading 5 target words together using finger tracking.';
-    let homeTipSi = 'අද රාත්‍රියේ විනාඩි 10ක් දරුවා සමඟ පොතක් පෙරලා ඇඟිල්ලෙන් අකුරු පෙන්වමින් සෙමින් කියවන්න.';
-
-    if (m3.recommendation === 'Increase') {
-      title = 'ඊළඟ ඉගෙනුම් මට්ටමට පිවිසීම (Level Up)';
-      plainReasonSi = 'දරුවා ඉතා ඉහළ නිරවද්‍යතාවයකින් හා උනන්දුවකින් කියවයි. මීළඟ සංකීර්ණ වාක්‍ය කියවීමට දරුවා සූදානම්ය!';
-      homeTipSi = 'දරුවාගේ දක්ෂතාව අගය කර කුඩා තෑග්ගක් හෝ තරු ප්‍රදානය කර කෙටි කතන්දර පොතක් කියවීමට දෙන්න.';
-    } else if (m3.recommendation === 'Decrease') {
-      title = 'පාඩම සරල කර සහාය ලබා දීම (Gentle Support)';
-      plainReasonSi = 'දිගු වචන කියවීමේදී දරුවා තරමක් පසුබට විය. දරුවා අධෛර්යමත් වීම වැළැක්වීමට කෙටි වචන සහ පින්තූර ආශ්‍රිත අභ්‍යාස ලබාදීම සුදුසුය.';
-      homeTipSi = 'අකුරු කියවීමට බල නොකර, පින්තූර දෙස බලා කතා කිරීමට දරුවා උනන්දු කරවන්න.';
-    }
-
-    return {
-      title,
-      recommendation: m3.recommendation,
-      plainLanguageReason: plainReasonEn,
-      plainLanguageReasonSi: plainReasonSi,
-      homeTip: homeTipEn,
-      homeTipSi: homeTipSi,
-      targetSkill: m3.targetPhonemeSkill,
-      confidencePercent: Math.round((m3.confidence || 0.88) * 100),
-    };
+  /** Activity names come as "සිංහල නම (English name)". */
+  getActivityName(label: string, isSinhala: boolean): string {
+    const match = label.match(/^(.*?)\s*\(([^)]*)\)\s*$/);
+    if (!match) return label;
+    return isSinhala ? match[1] : match[2];
   },
 };
 

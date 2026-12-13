@@ -20,62 +20,16 @@ import {
 } from '@/constants/theme';
 import AppText from '@/components/AppText';
 import NenaManLogo from '@/components/NenaManLogo';
-import { StudentAvatarPhoto } from '@/components/Illustrations';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { connectionService } from '@/services/connectionService';
-import { sessionService } from '@/services/sessionService';
-import { recommendationService, ParentRecommendationInsight } from '@/services/recommendationService';
 import { doc, getDoc } from 'firebase/firestore';
-import { LinkedPerson, ReadingSessionRecord, Child } from '@/types';
+import { LinkedPerson, Child } from '@/types';
 import { useChildStoreBase } from '@/store/childStore';
-import EmailReportModal from '@/components/EmailReportModal';
+import ParentChildOverview from '@/components/ParentChildOverview';
 import BottomNav from '@/components/BottomNav';
 import { EmptyView, ErrorView, LoadingView } from '@/components/shared-states';
 import { auth, db } from '@/services/firebase';
-
-// ── Verified Streak Calculator ───────────────────────────────────────────────
-function calculateVerifiedStreak(records: ReadingSessionRecord[]): number {
-  if (!records || records.length === 0) return 0;
-
-  const dateSet = new Set<string>();
-  records.forEach((r) => {
-    let dateStr = '';
-    if (r.createdAt && typeof r.createdAt === 'string') {
-      dateStr = r.createdAt.slice(0, 10);
-    } else if (r.startTime && typeof r.startTime === 'number') {
-      dateStr = new Date(r.startTime).toISOString().slice(0, 10);
-    }
-    if (dateStr && dateStr.length === 10) {
-      dateSet.add(dateStr);
-    }
-  });
-
-  const uniqueDates = Array.from(dateSet).sort().reverse();
-  if (uniqueDates.length === 0) return 0;
-
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-
-  if (uniqueDates[0] !== today && uniqueDates[0] !== yesterday) {
-    return 0;
-  }
-
-  let streak = 1;
-  let curr = new Date(uniqueDates[0]);
-
-  for (let i = 1; i < uniqueDates.length; i++) {
-    const expectedPrev = new Date(curr.getTime() - 86400000).toISOString().slice(0, 10);
-    if (uniqueDates[i] === expectedPrev) {
-      streak += 1;
-      curr = new Date(expectedPrev);
-    } else {
-      break;
-    }
-  }
-
-  return streak;
-}
 
 export default function ParentDashboardScreen() {
   const router = useRouter();
@@ -88,15 +42,11 @@ export default function ParentDashboardScreen() {
   const isTeacher = user?.role === 'teacher';
   const isFallback = (auth as any)?.isFallback;
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'students' | 'insights'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'students'>('overview');
   const [linkedStudents, setLinkedStudents] = useState<LinkedPerson[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [showChildSelectModal, setShowChildSelectModal] = useState(false);
-  const [recentSessions, setRecentSessions] = useState<ReadingSessionRecord[]>([]);
-  const [aiInsight, setAiInsight] = useState<ParentRecommendationInsight | null>(null);
-  const [showEmailReportModal, setShowEmailReportModal] = useState(false);
-  const [rawM3, setRawM3] = useState<any>(null);
 
   const effectiveParentName = user?.displayName || (language === 'si' ? 'සුභ උදෑසනක්!' : 'Welcome!');
 
@@ -111,10 +61,6 @@ export default function ParentDashboardScreen() {
     }
     return linkedStudents[0];
   }, [linkedStudents, currentChild?.id]);
-
-  const activeChildId = activeStudent?.uid || '';
-  const activeChildName = activeStudent?.name || '';
-  const activeChildGrade = activeStudent?.grade || 2;
 
   const loadStudents = async () => {
     try {
@@ -139,34 +85,9 @@ export default function ParentDashboardScreen() {
     }
   };
 
-  const loadChildData = async () => {
-    if (!activeChildId) {
-      setRecentSessions([]);
-      setRawM3(null);
-      setAiInsight(null);
-      return;
-    }
-    try {
-      const sessions = await sessionService.getChildSessions(activeChildId, 10);
-      setRecentSessions(sessions || []);
-
-      const latest = sessions && sessions.length > 0 ? sessions[0] : null;
-      const rec = await recommendationService.getNextRecommendation(activeChildId, latest);
-      setRawM3(rec);
-      const insight = recommendationService.getParentExplanation(rec);
-      setAiInsight(insight);
-    } catch (err) {
-      console.warn('[ParentDashboard] loadChildData error:', err);
-    }
-  };
-
   useEffect(() => {
     loadStudents();
   }, [user?.uid, user?.email]);
-
-  useEffect(() => {
-    loadChildData();
-  }, [activeChildId]);
 
   const handleLogout = async () => {
     await logout();
@@ -273,43 +194,6 @@ export default function ParentDashboardScreen() {
     }
   };
 
-  // Dynamic statistics calculations - strictly from real sessions
-  const stats = useMemo(() => {
-    if (!activeStudent || recentSessions.length === 0) {
-      return {
-        totalSessions: 0,
-        avgAccuracy: null,
-        totalStars: 0,
-        streak: 0,
-        hasData: false,
-      };
-    }
-
-    const validAccuracySessions = recentSessions.filter(
-      (s): s is ReadingSessionRecord & { overallAccuracy: number } =>
-        typeof s.overallAccuracy === 'number' && s.overallAccuracy >= 0
-    );
-
-    const avgAcc =
-      validAccuracySessions.length > 0
-        ? Math.round(
-            validAccuracySessions.reduce((sum, s) => sum + s.overallAccuracy, 0) /
-              validAccuracySessions.length
-          )
-        : null;
-
-    const totalStars = recentSessions.reduce((sum, s) => sum + (s.starsEarned || 0), 0);
-    const streak = calculateVerifiedStreak(recentSessions);
-
-    return {
-      totalSessions: recentSessions.length,
-      avgAccuracy: avgAcc,
-      totalStars,
-      streak,
-      hasData: true,
-    };
-  }, [activeStudent, recentSessions]);
-
   // Synchronize active student with childStore using genuine profile data
   useEffect(() => {
     if (!activeStudent?.uid) {
@@ -326,9 +210,9 @@ export default function ParentDashboardScreen() {
       age: existingChild?.age || currentMatching?.age || 0,
       grade: activeStudent.grade || existingChild?.grade || currentMatching?.grade || 2,
       readingLevel: existingChild?.readingLevel || currentMatching?.readingLevel || 'medium',
-      streak: stats.streak || existingChild?.streak || currentMatching?.streak || 0,
-      stars: stats.totalStars || existingChild?.stars || currentMatching?.stars || 0,
-      totalSessions: stats.totalSessions || existingChild?.totalSessions || currentMatching?.totalSessions || 0,
+      streak: existingChild?.streak || currentMatching?.streak || 0,
+      stars: existingChild?.stars || currentMatching?.stars || 0,
+      totalSessions: existingChild?.totalSessions || currentMatching?.totalSessions || 0,
       avatarColor: existingChild?.avatarColor || currentMatching?.avatarColor || '#0B7A44',
       avatar: existingChild?.avatar || currentMatching?.avatar,
     };
@@ -336,7 +220,7 @@ export default function ParentDashboardScreen() {
     useChildStoreBase.getState().setCurrentChild(baseChild);
 
     // Fetch actual user profile document from Firestore to populate verified age/grade/avatar
-    if (db && activeStudent.uid) {
+    if (!isFallback) {
       getDoc(doc(db, 'users', activeStudent.uid))
         .then((snap) => {
           if (snap.exists()) {
@@ -359,7 +243,7 @@ export default function ParentDashboardScreen() {
           console.warn('[ParentDashboard] Could not fetch real child profile doc:', err);
         });
     }
-  }, [activeStudent?.uid, stats.totalSessions, stats.totalStars, stats.streak]);
+  }, [activeStudent?.uid]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -407,7 +291,6 @@ export default function ParentDashboardScreen() {
               activeOpacity={0.7}
             >
               <AppText size="sm">🔔</AppText>
-              <View style={styles.redDot} />
             </TouchableOpacity>
 
             {/* Log Out Button */}
@@ -502,22 +385,6 @@ export default function ParentDashboardScreen() {
               {t('dashboard.tabs.students')} ({linkedStudents.length})
             </AppText>
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.tabPill, activeTab === 'insights' && styles.tabPillActive]}
-            onPress={() => router.push('/(parent)/recommendations')}
-            activeOpacity={0.8}
-          >
-            <AppText size="xs">🧠</AppText>
-            <AppText
-              size="xs"
-              weight="bold"
-              color={activeTab === 'insights' ? '#FFFFFF' : ThemeColors.textSecondary}
-              style={{ marginLeft: 6 }}
-            >
-              {t('dashboard.tabs.recommendations')}
-            </AppText>
-          </TouchableOpacity>
         </View>
 
         {isLoadingStudents ? (
@@ -555,8 +422,8 @@ export default function ParentDashboardScreen() {
                 title={language === 'si' ? 'සම්බන්ධිත සිසුන් නොමැත' : 'No Linked Students'}
                 message={
                   language === 'si'
-                    ? 'ඔබගේ ගිණුමට තවමත් කිසිදු ශිෂ්‍යයෙකු සම්බන්ධ කර නැත. දරුවාගේ කියවීමේ ප්‍රගතිය බැලීමට ශිෂ්‍ය කේතය හෝ විද්‍යුත් තැපෑල මඟින් සම්බන්ධ වන්න.'
-                    : 'No students linked yet. Connect using student code or email to monitor reading progress.'
+                    ? 'ඔබගේ ගිණුමට තවමත් කිසිදු ශිෂ්‍යයෙකු සම්බන්ධ කර නැත. දරුවාගේ කියවීමේ ප්‍රගතිය බැලීමට ශිෂ්‍ය කේතය මඟින් සම්බන්ධ වන්න.'
+                    : 'No students linked yet. Connect using the student code to monitor reading progress.'
                 }
                 actionLabel={language === 'si' ? 'ශිෂ්‍යයෙකු සම්බන්ධ කරන්න 🔗' : 'Connect Student 🔗'}
                 onAction={() => router.push('/(parent)/connect-student')}
@@ -647,274 +514,17 @@ export default function ParentDashboardScreen() {
             title={language === 'si' ? 'සම්බන්ධ කළ ශිෂ්‍ය ගිණුමක් නැත' : 'No Student Linked'}
             message={
               language === 'si'
-                ? 'කියවීමේ සැසි, වාර්තා සහ AI නිර්දේශ බැලීමට කරුණාකර පළමුව ශිෂ්‍යයෙකු සම්බන්ධ කරන්න.'
-                : 'Please link a student account to view reading telemetry, accuracy, and AI guidance.'
+                ? 'දරුවාගේ කියවීමේ ප්‍රගතිය බැලීමට, ශිෂ්‍ය කේතය භාවිතයෙන් ගිණුම සම්බන්ධ කරන්න.'
+                : 'Link the child account with the student code to see their reading progress.'
             }
             actionLabel={language === 'si' ? 'ශිෂ්‍යයෙකු සම්බන්ධ කරන්න 🔗' : 'Connect Student 🔗'}
             onAction={() => router.push('/(parent)/connect-student')}
           />
         ) : (
-          /* ── ACTIVE STUDENT OVERVIEW VIEW ── */
-          <>
-            {/* Child Hero Card */}
-            <View style={[styles.childHeroCard, ThemeShadow.md]}>
-              <View style={styles.childHeroTop}>
-                <StudentAvatarPhoto size={56} showEditBadge={false} />
-                <View style={{ marginLeft: 14, flex: 1 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                    <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary}>
-                      {activeChildName}
-                    </AppText>
-                    <View style={styles.gradeBadge}>
-                      <AppText size="xs" weight="extrabold" color={ThemeColors.primary}>
-                        {activeChildGrade} {language === 'si' ? 'ශ්‍රේණිය' : 'Grade'}
-                      </AppText>
-                    </View>
-                  </View>
-                  <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 2 }}>
-                    {language === 'si' ? 'සිංහල කියවීමේ සහාය · මධ්‍යම මට්ටම' : 'Sinhala Reading Assistant · Medium Level'}
-                  </AppText>
-                </View>
-              </View>
-
-              <View style={styles.childHeroActions}>
-                <TouchableOpacity
-                  style={styles.practiceNowBtn}
-                  onPress={() => handleSwitchToChild()}
-                  activeOpacity={0.85}
-                >
-                  <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                    🚀 {language === 'si' ? 'අද කියවීමේ අභ්‍යාසයට පිවිසෙන්න' : 'Start Reading Exercise'}
-                  </AppText>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.connectOtherBtn}
-                  onPress={() => router.push('/(parent)/connect-student')}
-                  activeOpacity={0.8}
-                >
-                  <AppText size="xs" weight="bold" color={ThemeColors.primary}>
-                    + {language === 'si' ? 'දරුවෙකු එක්කරන්න' : 'Link Child'}
-                  </AppText>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.emailReportQuickBtn}
-                  onPress={() => setShowEmailReportModal(true)}
-                  activeOpacity={0.8}
-                >
-                  <AppText size="xs" weight="bold" color="#0369A1">
-                    📧 {language === 'si' ? 'PDF වාර්තාව' : 'PDF Report'}
-                  </AppText>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            {/* 4 Summary Metric Cards */}
-            <View style={styles.metricsGrid}>
-              <View style={[styles.metricCard, ThemeShadow.sm]}>
-                <View style={[styles.metricIconWrap, { backgroundColor: '#DCFCE7' }]}>
-                  <AppText size="md">📖</AppText>
-                </View>
-                <View style={{ marginLeft: 10, flexShrink: 1 }}>
-                  <AppText size="xs" color={ThemeColors.textSecondary} weight="bold">
-                    {t('dashboard.metrics.totalSessions')}
-                  </AppText>
-                  <AppText size="xl" weight="extrabold" color="#047857">
-                    {stats.totalSessions}
-                  </AppText>
-                </View>
-              </View>
-
-              <View style={[styles.metricCard, ThemeShadow.sm]}>
-                <View style={[styles.metricIconWrap, { backgroundColor: '#E0F2FE' }]}>
-                  <AppText size="md">🎯</AppText>
-                </View>
-                <View style={{ marginLeft: 10, flexShrink: 1 }}>
-                  <AppText size="xs" color={ThemeColors.textSecondary} weight="bold">
-                    {t('dashboard.metrics.avgAccuracy')}
-                  </AppText>
-                  <AppText size="xl" weight="extrabold" color="#0369A1">
-                    {stats.avgAccuracy !== null ? `${stats.avgAccuracy}%` : '-'}
-                  </AppText>
-                </View>
-              </View>
-
-              <View style={[styles.metricCard, ThemeShadow.sm]}>
-                <View style={[styles.metricIconWrap, { backgroundColor: '#FEF3C7' }]}>
-                  <AppText size="md">⭐</AppText>
-                </View>
-                <View style={{ marginLeft: 10, flexShrink: 1 }}>
-                  <AppText size="xs" color={ThemeColors.textSecondary} weight="bold">
-                    {t('dashboard.metrics.starsEarned')}
-                  </AppText>
-                  <AppText size="xl" weight="extrabold" color="#B45309">
-                    {stats.totalStars}
-                  </AppText>
-                </View>
-              </View>
-
-              <View style={[styles.metricCard, ThemeShadow.sm]}>
-                <View style={[styles.metricIconWrap, { backgroundColor: '#FEE2E2' }]}>
-                  <AppText size="md">🔥</AppText>
-                </View>
-                <View style={{ marginLeft: 10, flexShrink: 1 }}>
-                  <AppText size="xs" color={ThemeColors.textSecondary} weight="bold">
-                    {t('dashboard.metrics.currentStreak')}
-                  </AppText>
-                  <AppText size="xl" weight="extrabold" color="#DC2626">
-                    {stats.streak > 0 ? `${stats.streak} ${language === 'si' ? 'දින' : 'Days'}` : '-'}
-                  </AppText>
-                </View>
-              </View>
-            </View>
-
-            {/* Home Tips Guidance */}
-            <View style={[styles.homeTipsCard, ThemeShadow.sm]}>
-              <View style={styles.cardHeaderRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
-                  <AppText size="sm">🏡</AppText>
-                  <AppText size="md" weight="extrabold" color="#9A3412" style={{ marginLeft: 6 }}>
-                    {t('dashboard.homeTips.title')}
-                  </AppText>
-                </View>
-                <TouchableOpacity onPress={() => router.push('/(parent)/reports')} activeOpacity={0.7}>
-                  <AppText size="xs" weight="bold" color="#C2410C">
-                    {t('dashboard.homeTips.viewGuide')}
-                  </AppText>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.tipBox}>
-                <AppText size="xs" weight="extrabold" color="#9A3412">
-                  1. {language === 'si' ? 'අකුරු පෙරලීම සහ කොම්බුව පිහිටීම (Reversal Support):' : 'Diacritic Sequencing Support:'}
-                </AppText>
-                <AppText size="xs" color="#7C2D12" style={{ marginTop: 2, lineHeight: 18 }}>
-                  {language === 'si'
-                    ? 'දරුවාට කොම්බුව සහිත අකුරු ලියන විට, කොම්බුව මුලින් තබා අකුර පසුව ලියන අනුපිළිවෙල ඇඟිල්ලෙන් ඇඳ පෙන්වන්න.'
-                    : 'Guide your child to trace the kombuwa stroke order in the air before reading words.'}
-                </AppText>
-              </View>
-
-              <View style={[styles.tipBox, { marginTop: 8 }]}>
-                <AppText size="xs" weight="extrabold" color="#9A3412">
-                  2. {language === 'si' ? 'දිගු ස්වර පැහැදිලිව උච්චාරණය (Vowel Length):' : 'Long Vowel Articulation:'}
-                </AppText>
-                <AppText size="xs" color="#7C2D12" style={{ marginTop: 2, lineHeight: 18 }}>
-                  {language === 'si'
-                    ? '"ගොඩක්" සහ "ගොඩාක්" අතර වෙනස හඳුනාගැනීමට "ඩා" ශබ්දය දිගු කර ශබ්ද කරන ලෙස දරුවාට සිනහමුසු මුහුණින් පෙන්වන්න.'
-                    : 'Practice distinguishing short and elongated vowel sounds like "ගොඩක්" vs "ගොඩාක්".'}
-                </AppText>
-              </View>
-            </View>
-
-            {/* AI Insight */}
-            {aiInsight && (
-              <View style={[styles.insightsCard, ThemeShadow.sm]}>
-                <View style={styles.cardHeaderRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
-                    <AppText size="sm">🧠</AppText>
-                    <AppText size="md" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6 }}>
-                      {language === 'si' ? 'දරුවාගේ ඉගෙනුම් ප්‍රගතිය' : 'Student Learning Progress'}
-                    </AppText>
-                  </View>
-                  <View style={styles.confidenceBadge}>
-                    <AppText size="xs" weight="bold" color={ThemeColors.primary}>
-                      {aiInsight.confidencePercent}% {language === 'si' ? 'විශ්වාසය' : 'Match'}
-                    </AppText>
-                  </View>
-                </View>
-
-                <View style={styles.insightInnerBox}>
-                  <AppText size="xs" weight="extrabold" color="#0369A1">
-                    {language === 'si' ? aiInsight.title : aiInsight.recommendation}
-                  </AppText>
-                  <AppText size="xs" color="#0C4A6E" style={{ marginTop: 4, lineHeight: 18 }}>
-                    {language === 'si' ? aiInsight.plainLanguageReasonSi : aiInsight.plainLanguageReason}
-                  </AppText>
-                  <View style={styles.targetPhonemePill}>
-                    <AppText size="xs" weight="bold" color="#0369A1">
-                      🎯 {language === 'si' ? 'ඉලක්කය:' : 'Target:'} {aiInsight.targetSkill}
-                    </AppText>
-                  </View>
-                </View>
-
-                <TouchableOpacity
-                  style={styles.viewRecsBtn}
-                  onPress={() => router.push('/(parent)/recommendations')}
-                  activeOpacity={0.85}
-                >
-                  <AppText size="xs" weight="extrabold" color={ThemeColors.primary}>
-                    {language === 'si' ? 'සම්පූර්ණ ඉගෙනුම් සැලැස්ම බලන්න →' : 'View Learning Plan →'}
-                  </AppText>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Recent Sessions */}
-            <View style={[styles.progressCard, ThemeShadow.sm]}>
-              <View style={styles.cardHeaderRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
-                  <AppText size="sm">📜</AppText>
-                  <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary} style={{ marginLeft: 6 }}>
-                    {t('dashboard.recentSessions.title')}
-                  </AppText>
-                </View>
-
-                <TouchableOpacity onPress={() => router.push('/(parent)/reports')} activeOpacity={0.7}>
-                  <AppText size="xs" weight="bold" color={ThemeColors.primary}>
-                    {t('dashboard.recentSessions.viewAll')}
-                  </AppText>
-                </TouchableOpacity>
-              </View>
-
-              {recentSessions.length > 0 ? (
-                <View style={{ gap: 8 }}>
-                  {recentSessions.slice(0, 3).map((sess, idx) => {
-                    const acc = typeof sess.overallAccuracy === 'number'
-                      ? sess.overallAccuracy
-                      : typeof sess.results?.errorAnalysis?.accuracy === 'number'
-                      ? sess.results.errorAnalysis.accuracy
-                      : 0;
-                    const dateStr = sess.createdAt ? new Date(sess.createdAt).toLocaleDateString() : 'අද දින';
-                    return (
-                      <View key={sess.sessionId || idx} style={styles.sessionItemRow}>
-                        <View style={{ flex: 1 }}>
-                          <AppText size="xs" weight="extrabold" color={ThemeColors.textPrimary} numberOfLines={1}>
-                            "{sess.textContent || (language === 'si' ? 'කියවීමේ සැසිය' : 'Reading Session')}"
-                          </AppText>
-                          <AppText size="xs" color={ThemeColors.textMuted} style={{ marginTop: 2 }}>
-                            {dateStr} · {sess.durationSeconds ?? 0}s · ⭐ {sess.starsEarned ?? 0}
-                          </AppText>
-                        </View>
-
-                        <View style={[styles.accBadge, { backgroundColor: acc >= 75 ? '#DCFCE7' : '#FEF3C7' }]}>
-                          <AppText size="xs" weight="extrabold" color={acc >= 75 ? '#047857' : '#B45309'}>
-                            {acc}%
-                          </AppText>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              ) : (
-                <View style={styles.emptySessionsBox}>
-                  <AppText size="xs" color={ThemeColors.textSecondary} style={{ textAlign: 'center', lineHeight: 18 }}>
-                    {t('dashboard.recentSessions.empty')}
-                  </AppText>
-                  <TouchableOpacity
-                    style={styles.startSessionSmallBtn}
-                    onPress={() => handleSwitchToChild()}
-                    activeOpacity={0.8}
-                  >
-                    <AppText size="xs" weight="bold" color="#FFFFFF">
-                      🚀 {language === 'si' ? 'අභ්‍යාසයක් අරඹමු' : 'Start Reading'}
-                    </AppText>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-          </>
+          <ParentChildOverview
+            child={activeStudent}
+            onOpenChildApp={() => applySwitchToChild(activeStudent)}
+          />
         )}
 
         <View style={{ height: ThemeSpacing.xl }} />
@@ -1022,17 +632,6 @@ export default function ParentDashboardScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ── EMAIL REPORT MODAL ── */}
-      <EmailReportModal
-        visible={showEmailReportModal}
-        onClose={() => setShowEmailReportModal(false)}
-        childId={activeChildId}
-        childName={activeChildName}
-        grade={activeChildGrade}
-        sessions={recentSessions}
-        m3Recommendation={rawM3}
-      />
-
       {/* Universal Parent Bottom Navigation */}
       <BottomNav role="parent" activeTab="dashboard" />
     </SafeAreaView>
@@ -1094,15 +693,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     position: 'relative',
   },
-  redDot: {
-    position: 'absolute',
-    top: 7,
-    right: 7,
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: '#EF4444',
-  },
   logoutBtn: {
     width: 40,
     height: 40,
@@ -1149,184 +739,6 @@ const styles = StyleSheet.create({
   },
   tabPillActive: {
     backgroundColor: ThemeColors.primary,
-  },
-  childHeroCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.xl,
-    padding: ThemeSpacing.md,
-    borderWidth: 1,
-    borderColor: ThemeColors.primaryBorder,
-  },
-  childHeroTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minWidth: 0,
-  },
-  gradeBadge: {
-    backgroundColor: ThemeColors.primaryLight,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: ThemeRadius.full,
-  },
-  childHeroActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: ThemeSpacing.md,
-    paddingTop: ThemeSpacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-  },
-  practiceNowBtn: {
-    flexGrow: 1,
-    flexBasis: 200,
-    backgroundColor: ThemeColors.primary,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    justifyContent: 'center',
-    borderRadius: ThemeRadius.md,
-    alignItems: 'center',
-  },
-  connectOtherBtn: {
-    flexGrow: 1,
-    flexBasis: 120,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    justifyContent: 'center',
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
-    borderColor: ThemeColors.primaryBorder,
-    alignItems: 'center',
-  },
-  emailReportQuickBtn: {
-    flexGrow: 1,
-    flexBasis: 120,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    justifyContent: 'center',
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1.5,
-    borderColor: '#BAE6FD',
-    backgroundColor: '#F0F9FF',
-    alignItems: 'center',
-  },
-  metricsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  metricCard: {
-    flexGrow: 1,
-    flexBasis: '46%',
-    minWidth: 140,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    padding: ThemeSpacing.md,
-    borderRadius: ThemeRadius.lg,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-  },
-  metricIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  homeTipsCard: {
-    backgroundColor: '#FFF7ED',
-    borderWidth: 1.5,
-    borderColor: '#FED7AA',
-    borderRadius: ThemeRadius.xl,
-    padding: ThemeSpacing.md,
-  },
-  tipBox: {
-    backgroundColor: '#FFFFFF',
-    padding: 10,
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
-    borderColor: '#FDBA74',
-    marginTop: 6,
-  },
-  insightsCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.xl,
-    padding: ThemeSpacing.md,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-  },
-  confidenceBadge: {
-    backgroundColor: ThemeColors.primaryLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: ThemeRadius.full,
-  },
-  insightInnerBox: {
-    backgroundColor: '#F0F9FF',
-    borderRadius: ThemeRadius.md,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
-    marginVertical: 10,
-  },
-  targetPhonemePill: {
-    marginTop: 6,
-    backgroundColor: '#E0F2FE',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: ThemeRadius.sm,
-  },
-  viewRecsBtn: {
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  progressCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.xl,
-    padding: ThemeSpacing.md,
-    borderWidth: 1,
-    borderColor: ThemeColors.border,
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginBottom: ThemeSpacing.sm,
-  },
-  sessionItemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    backgroundColor: '#F8FAFC',
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  accBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.sm,
-  },
-  emptySessionsBox: {
-    paddingVertical: ThemeSpacing.md,
-    alignItems: 'center',
-    gap: 8,
-  },
-  startSessionSmallBtn: {
-    backgroundColor: ThemeColors.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: ThemeRadius.md,
   },
   modalOverlay: {
     flex: 1,
