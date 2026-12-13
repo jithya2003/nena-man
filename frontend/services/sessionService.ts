@@ -38,8 +38,6 @@ import {
   getDocs,
   query,
   where,
-  orderBy,
-  limit,
   updateDoc,
   increment,
 } from 'firebase/firestore';
@@ -221,7 +219,9 @@ export const sessionService = {
    */
   async getChildSessions(
     childId: string,
-    limitCount: number = 20
+    limitCount: number = 20,
+    /** Called when only this device's copy could be read. */
+    onCloudUnavailable?: () => void
   ): Promise<ReadingSessionRecord[]> {
     const localSessions = await getLocalSavedSessions();
     const filteredLocal = childId
@@ -237,11 +237,19 @@ export const sessionService = {
     try {
       if (db && typeof db.collection === 'function' || (db && Object.keys(db).length > 0)) {
         const sessionsRef = collection(db, COLLECTION_SESSIONS);
-        const q = query(sessionsRef, where('childId', '==', validChildId), limit(limitCount));
+        const q = query(sessionsRef, where('childId', '==', validChildId));
 
         const snap = await getDocs(q);
+        // Offline, Firestore answers from its cache instead of failing
+        if (snap.metadata.fromCache) onCloudUnavailable?.();
         if (!snap.empty) {
-          const firestoreSessions = snap.docs.map((d) => d.data() as ReadingSessionRecord);
+          // Take the newest N here rather than with limit() in the query: limit() without
+          // orderBy returns documents in ID order, which is oldest first. Sorting in the
+          // query instead would need a composite index (childId, startTime).
+          const firestoreSessions = snap.docs
+            .map((d) => d.data() as ReadingSessionRecord)
+            .sort((a, b) => (b.startTime || 0) - (a.startTime || 0))
+            .slice(0, limitCount);
 
           // Merge Firestore + local, removing duplicates
           const seen = new Set<string>();
@@ -261,6 +269,7 @@ export const sessionService = {
       }
     } catch (err) {
       console.warn('[sessionService] Could not fetch sessions from Firestore, using local cache:', err);
+      onCloudUnavailable?.();
     }
 
     // Return local cache sorted descending
