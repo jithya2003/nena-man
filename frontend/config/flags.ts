@@ -33,6 +33,10 @@ export const USE_MOCK_RECOMMENDATION: boolean = parseMockFlag(
   process.env.EXPO_PUBLIC_USE_MOCK_RECOMMENDATION
 );
 
+/** M3 uses M1 results as its input, so its output is demo data when either one is mocked. */
+export const IS_RECOMMENDATION_DEMO: boolean =
+  USE_MOCK_READING_ANALYSIS || USE_MOCK_RECOMMENDATION;
+
 export const FLAGS = {
   USE_MOCK_READING_ANALYSIS,
   USE_MOCK_TEXT_DIFFICULTY,
