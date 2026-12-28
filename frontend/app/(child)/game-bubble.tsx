@@ -1,336 +1,351 @@
 /**
  * nena-man · frontend/app/(child)/game-bubble.tsx
- * Module 4: Bubble Popping Calming Game (Pushpakumara · IT23177246)
- *
- * Highly engaging, soothing bubble-popping interaction designed for sensory reset,
- * reducing anxiety, and resetting cognitive attention.
+ * Module 4 · Game 2: බුබුළු පුපුරවමු (Bubble Pop)
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   StyleSheet,
   TouchableOpacity,
   Animated,
-  Dimensions,
-  ScrollView,
+  Easing,
   Platform,
+  LayoutChangeEvent,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import {
-  ThemeColors,
-  ThemeSpacing,
-  ThemeRadius,
-  ThemeShadow,
-} from '@/constants/theme';
 import AppText from '@/components/AppText';
-import RewardsModal from '@/components/RewardsModal';
+import PipGameShell from '@/components/pip/PipGameShell';
+import { ThemeShadow } from '@/constants/theme';
+import { useDyslexiaTheme } from '@/context/ThemeContext';
+import { PIP_GAMES_BY_ID, type PipEmotion } from '@/services/pipInterventionEngine';
+import { playGentleSound } from '@/services/pipAudio';
 
-const { width } = Dimensions.get('window');
+const USE_NATIVE_DRIVER = Platform.OS !== 'web';
+const FIELD_HEIGHT = 360;
 
-interface BubbleItem {
+const BUBBLE_COLORS = [
+  { bg: '#BAE6FD', border: '#38BDF8' },
+  { bg: '#FBCFE8', border: '#F472B6' },
+  { bg: '#DDD6FE', border: '#A78BFA' },
+  { bg: '#A7F3D0', border: '#34D399' },
+  { bg: '#FDE68A', border: '#FBBF24' },
+];
+
+const PIP_REPLIES = [
+  'හරිම ලස්සනයි!',
+  'නියමයි! තව එකක්!',
+  'සුපිරි! හෙමින් කරමු!',
+  'හරිම විනෝදයි! 🫧',
+];
+const CELEBRATE_GOAL = 6;
+
+interface FloatingBubbleConfig {
   id: number;
+  xRatio: number;
   size: number;
-  color: string;
-  popped: boolean;
+  duration: number;
+  delay: number;
+  paletteIndex: number;
   emoji: string;
 }
 
-const BUBBLE_COLORS = [
-  '#93C5FD',
-  '#A7F3D0',
-  '#DDD6FE',
-  '#FDE68A',
-  '#FBCFE8',
-  '#BAE6FD',
-  '#C7D2FE',
-  '#FED7AA',
+const INITIAL_BUBBLES: FloatingBubbleConfig[] = [
+  { id: 1, xRatio: 0.14, size: 74, duration: 7600, delay: 0, paletteIndex: 0, emoji: '🫧' },
+  { id: 2, xRatio: 0.38, size: 84, duration: 8400, delay: 900, paletteIndex: 1, emoji: '✨' },
+  { id: 3, xRatio: 0.64, size: 72, duration: 7200, delay: 1800, paletteIndex: 2, emoji: '🌸' },
+  { id: 4, xRatio: 0.82, size: 78, duration: 8800, delay: 2700, paletteIndex: 3, emoji: '🍃' },
+  { id: 5, xRatio: 0.26, size: 68, duration: 8000, delay: 3600, paletteIndex: 4, emoji: '⭐' },
+  { id: 6, xRatio: 0.52, size: 80, duration: 9200, delay: 4500, paletteIndex: 0, emoji: '🫧' },
+  { id: 7, xRatio: 0.74, size: 70, duration: 7800, delay: 5400, paletteIndex: 1, emoji: '💖' },
 ];
-const BUBBLE_ICONS = ['🫧', '✨', '🌸', '🍃', '⭐', '🎈', '💖', '🌼'];
-const TOTAL_BUBBLES = 18;
 
-function generateBubbles(): BubbleItem[] {
-  return Array.from({ length: TOTAL_BUBBLES }, (_, i) => ({
-    id: i + 1,
-    size: 68 + (i % 3) * 10,
-    color: BUBBLE_COLORS[i % BUBBLE_COLORS.length],
-    popped: false,
-    emoji: BUBBLE_ICONS[i % BUBBLE_ICONS.length],
-  }));
+function FloatingBubble({
+  config,
+  fieldWidth,
+  soundEnabled,
+  reduceMotion,
+  onPop,
+}: {
+  config: FloatingBubbleConfig;
+  fieldWidth: number;
+  soundEnabled: boolean;
+  reduceMotion: boolean;
+  onPop: () => void;
+}) {
+  const palette = BUBBLE_COLORS[config.paletteIndex % BUBBLE_COLORS.length];
+  const floatProgress = useRef(new Animated.Value(0)).current;
+  const popScale = useRef(new Animated.Value(1)).current;
+  const popOpacity = useRef(new Animated.Value(1)).current;
+  const [justPopped, setJustPopped] = useState(false);
+  const [xRatio, setXRatio] = useState(config.xRatio);
+  const mountedRef = useRef(true);
+  const cycleAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const respawnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const launchRiseCycle = useCallback(() => {
+    if (!mountedRef.current) return;
+    if (reduceMotion) {
+      floatProgress.setValue(0.2 + ((config.id * 17) % 60) / 100);
+      return;
+    }
+
+    cycleAnimRef.current?.stop();
+    floatProgress.setValue(0);
+
+    const anim = Animated.timing(floatProgress, {
+      toValue: 1,
+      duration: config.duration,
+      easing: Easing.linear,
+      useNativeDriver: USE_NATIVE_DRIVER,
+    });
+    cycleAnimRef.current = anim;
+
+    anim.start(({ finished }) => {
+      if (finished && mountedRef.current) {
+        // Slightly shift horizontal lane on each loop so bubbles stay fresh all minute
+        setXRatio(0.14 + Math.random() * 0.72);
+        launchRiseCycle();
+      }
+    });
+  }, [config.duration, config.id, floatProgress, reduceMotion]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    if (reduceMotion) {
+      launchRiseCycle();
+    } else {
+      delayTimerRef.current = setTimeout(() => {
+        launchRiseCycle();
+      }, config.delay);
+    }
+
+    return () => {
+      mountedRef.current = false;
+      if (delayTimerRef.current) clearTimeout(delayTimerRef.current);
+      if (respawnTimerRef.current) clearTimeout(respawnTimerRef.current);
+      cycleAnimRef.current?.stop();
+    };
+  }, [config.delay, launchRiseCycle, reduceMotion]);
+
+  const handlePress = () => {
+    if (justPopped) return;
+    setJustPopped(true);
+    cycleAnimRef.current?.stop();
+    playGentleSound('pop', soundEnabled);
+    onPop();
+
+    Animated.parallel([
+      Animated.timing(popScale, {
+        toValue: 1.45,
+        duration: 240,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+      Animated.timing(popOpacity, {
+        toValue: 0,
+        duration: 240,
+        useNativeDriver: USE_NATIVE_DRIVER,
+      }),
+    ]).start(() => {
+      respawnTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current) return;
+        setXRatio(0.14 + Math.random() * 0.72);
+        popScale.setValue(0.75);
+        popOpacity.setValue(1);
+        setJustPopped(false);
+        launchRiseCycle();
+        Animated.spring(popScale, {
+          toValue: 1,
+          friction: 6,
+          useNativeDriver: USE_NATIVE_DRIVER,
+        }).start();
+      }, 450);
+    });
+  };
+
+  const leftPx = Math.max(
+    10,
+    Math.min(fieldWidth - config.size - 10, xRatio * fieldWidth - config.size / 2)
+  );
+
+  const translateY = reduceMotion
+    ? (config.id % 3) * 85 + 30
+    : floatProgress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [FIELD_HEIGHT - 10, -config.size - 10],
+    });
+
+  const swayX = reduceMotion
+    ? 0
+    : floatProgress.interpolate({
+      inputRange: [0, 0.25, 0.5, 0.75, 1],
+      outputRange: [0, 10, 0, -10, 0],
+    });
+
+  return (
+    <Animated.View
+      style={[
+        styles.bubbleWrap,
+        {
+          left: leftPx,
+          width: config.size,
+          height: config.size,
+          opacity: popOpacity,
+          transform: [
+            { translateY },
+            { translateX: swayX },
+            { scale: popScale },
+          ],
+        },
+      ]}
+    >
+      <TouchableOpacity
+        onPress={handlePress}
+        activeOpacity={0.85}
+        style={[
+          styles.bubbleCircle,
+          {
+            width: config.size,
+            height: config.size,
+            borderRadius: config.size / 2,
+            backgroundColor: palette.bg,
+            borderColor: palette.border,
+          },
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel="බුබුළ"
+      >
+        <View style={styles.bubbleHighlight} />
+        <AppText size="lg">{justPopped ? '✨' : config.emoji}</AppText>
+      </TouchableOpacity>
+    </Animated.View>
+  );
 }
 
-export default function BubbleCalmScreen() {
-  const router = useRouter();
-  const [bubbles, setBubbles] = useState<BubbleItem[]>(() => generateBubbles());
+export default function BubblePopScreen() {
+  const { soundFeedback, reduceMotion } = useDyslexiaTheme();
+  const [soundEnabled, setSoundEnabled] = useState(soundFeedback);
   const [poppedCount, setPoppedCount] = useState(0);
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [showRewards, setShowRewards] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
+  const [fieldWidth, setFieldWidth] = useState(320);
+  const [pipMood, setPipMood] = useState<PipEmotion>('happy');
+  const [pipSpeech, setPipSpeech] = useState('බුබුළු ස්පර්ශ කරන්න!');
 
-  const floatAnim = useRef(new Animated.Value(0)).current;
+  const handleFieldLayout = (e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0) setFieldWidth(w);
+  };
 
-  // Floating ambient animation
-  useEffect(() => {
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(floatAnim, { toValue: -10, duration: 1500, useNativeDriver: true }),
-        Animated.timing(floatAnim, { toValue: 0, duration: 1500, useNativeDriver: true }),
-      ])
-    ).start();
-  }, []);
-
-  const handlePopBubble = (id: number) => {
-    setBubbles((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, popped: true } : b))
-    );
-    const newCount = poppedCount + 1;
-    setPoppedCount(newCount);
-
-    if (newCount >= TOTAL_BUBBLES) {
-      setIsCompleted(true);
+  const handlePop = () => {
+    const next = poppedCount + 1;
+    setPoppedCount(next);
+    if (next % CELEBRATE_GOAL === 0) {
+      playGentleSound('success', soundEnabled);
+      setPipMood('celebrating');
+      setPipSpeech('විශිෂ්ටයි! හරිම විනෝදයි!');
+    } else {
+      const reply = PIP_REPLIES[(next - 1) % PIP_REPLIES.length];
+      setPipMood(next % 2 === 0 ? 'excited' : 'happy');
+      setPipSpeech(reply);
     }
   };
 
   const handleReset = () => {
-    setBubbles(generateBubbles());
     setPoppedCount(0);
-    setIsCompleted(false);
+    setResetKey((k) => k + 1);
+    setPipMood('happy');
+    setPipSpeech('බුබුළු ස්පර්ශ කරන්න!');
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* ── Top Bar ────────────────────────────────────────────────────────── */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          onPress={() => (router.canGoBack() ? router.back() : router.push('/(child)/home'))}
-          style={styles.navIconBtn}
-          activeOpacity={0.7}
-        >
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M 20 11 L 7.83 11 L 13.42 5.41 L 12 4 L 4 12 L 12 20 L 13.41 18.59 L 7.83 13 L 20 13 Z"
-              fill={ThemeColors.primary}
-            />
-          </Svg>
-        </TouchableOpacity>
-
-        <View style={styles.titleRow}>
-          <AppText size="md">🫧</AppText>
-          <AppText size="md" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6 }}>
-            බුබුළු සන්සුන් කිරීම
+    <PipGameShell
+      title="බුබුළු පුපුරවමු"
+      accentColor="#DB2777"
+      borderBottomColor="#BE185D"
+      backgroundColor="#FDF2F8"
+      pipExpression={pipMood}
+      pipMessage={pipSpeech}
+      pipReactionKey={poppedCount}
+      progressLabel={`🫧 ${poppedCount}`}
+      soundEnabled={soundEnabled}
+      sessionDurationSec={PIP_GAMES_BY_ID.bubble.recommendedDurationSec}
+      durationLabelSi={PIP_GAMES_BY_ID.bubble.durationLabelSi}
+      onToggleSound={() => setSoundEnabled((s) => !s)}
+      onReset={handleReset}
+      readyButtonLabel="මම සූදානම් ✨"
+    >
+      <View style={[styles.canvas, ThemeShadow.sm]} onLayout={handleFieldLayout}>
+        <View style={styles.cloudRow}>
+          <AppText size="xl" style={{ opacity: 0.7 }}>
+            ☁️
+          </AppText>
+          <AppText size="lg" style={{ opacity: 0.6 }}>
+            ☁️
           </AppText>
         </View>
 
-        <TouchableOpacity onPress={handleReset} style={styles.navIconBtn} activeOpacity={0.7}>
-          <AppText size="sm">🔄</AppText>
-        </TouchableOpacity>
+        {INITIAL_BUBBLES.map((b) => (
+          <FloatingBubble
+            key={`${resetKey}-${b.id}`}
+            config={b}
+            fieldWidth={fieldWidth}
+            soundEnabled={soundEnabled}
+            reduceMotion={reduceMotion}
+            onPop={handlePop}
+          />
+        ))}
+
+        <View style={styles.meadowFloor} />
       </View>
-
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Header Instruction */}
-        <View style={[styles.headerBanner, ThemeShadow.sm]}>
-          <AppText size="sm" weight="bold" color={ThemeColors.textPrimary} align="center">
-            {isCompleted ? 'සියලුම බුබුළු පිපිරුවා! මනස සැහැල්ලුයි 🌸' : 'බුබුළු ස්පර්ශ කර සැහැල්ලු වන්න! 🍃'}
-          </AppText>
-          <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={{ marginTop: 2 }}>
-            පුපුරුවා ඇති බුබුළු: {poppedCount} / {TOTAL_BUBBLES} 🫧
-          </AppText>
-        </View>
-
-        {/* Completion Card */}
-        {isCompleted && (
-          <View style={[styles.completedCard, ThemeShadow.md]}>
-            <AppText size="display">🎉</AppText>
-            <AppText size="xl" weight="extrabold" color={ThemeColors.primary} style={{ marginTop: 6 }}>
-              විශිෂ්ටයි! මනස සන්සුන් විය!
-            </AppText>
-            <AppText size="sm" color={ThemeColors.textSecondary} align="center" style={{ marginTop: 4 }}>
-              ඔබ සාර්ථකව බුබුළු {TOTAL_BUBBLES} ම පුපුරුවා සන්සුන් බව ලබා ගත්තා.
-            </AppText>
-
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={[styles.rewardActionBtn, { backgroundColor: ThemeColors.primary }]}
-                onPress={() => (router.canGoBack() ? router.back() : router.push('/(child)/home'))}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                  ← නැවත පාඩමට යමු
-                </AppText>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.againActionBtn}
-                onPress={handleReset}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="bold" color="#FFFFFF">
-                  🔄 තව පුපුරුවමු
-                </AppText>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Bubbles Multi-Grid Field */}
-        <Animated.View
-          style={[
-            styles.bubblesGrid,
-            { transform: [{ translateY: floatAnim }] },
-          ]}
-        >
-          {bubbles.map((b) => (
-            <View key={b.id} style={styles.bubbleCell}>
-              {!b.popped ? (
-                <TouchableOpacity
-                  style={[
-                    styles.bubbleCircle,
-                    {
-                      width: b.size,
-                      height: b.size,
-                      borderRadius: b.size / 2,
-                      backgroundColor: b.color,
-                    },
-                    ThemeShadow.sm,
-                  ]}
-                  onPress={() => handlePopBubble(b.id)}
-                  activeOpacity={0.5}
-                >
-                  <AppText size="lg">{b.emoji}</AppText>
-                </TouchableOpacity>
-              ) : (
-                <View style={[styles.poppedPlaceholder, { width: b.size, height: b.size }]}>
-                  <AppText size="xs" color="#94A3B8">
-                    ✨
-                  </AppText>
-                </View>
-              )}
-            </View>
-          ))}
-        </Animated.View>
-
-        {/* Return to Cooldown button */}
-        <TouchableOpacity
-          style={styles.returnBtn}
-          onPress={() => router.push('/(child)/cooldown')}
-          activeOpacity={0.85}
-        >
-          <AppText size="sm" weight="bold" color={ThemeColors.primary}>
-            🌿 විවේක පිටුවට ආපසු යමු
-          </AppText>
-        </TouchableOpacity>
-
-        <View style={{ height: ThemeSpacing.lg }} />
-      </ScrollView>
-
-      <RewardsModal visible={showRewards} onClose={() => setShowRewards(false)} />
-    </SafeAreaView>
+    </PipGameShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F0FDF4',
-    ...(Platform.OS === 'web' ? { minHeight: '100vh' as any, height: '100vh' as any } : {}),
+  canvas: {
+    width: '100%',
+    height: FIELD_HEIGHT,
+    backgroundColor: '#E0F2FE',
+    borderRadius: 28,
+    borderWidth: 2,
+    borderColor: '#FBCFE8',
+    overflow: 'hidden',
+    position: 'relative',
   },
-  topBar: {
+  cloudRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.xs + 2,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: ThemeColors.borderLight,
+    paddingHorizontal: 26,
+    paddingTop: 14,
   },
-  navIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  scroll: {
-    padding: ThemeSpacing.md,
-    alignItems: 'center',
-  },
-  headerBanner: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    padding: ThemeSpacing.md,
-    borderRadius: ThemeRadius.md,
-    borderWidth: 1,
-    borderColor: '#D1FAE5',
-    marginBottom: ThemeSpacing.md,
-  },
-  bubblesGrid: {
-    width: '100%',
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 12,
-    paddingVertical: ThemeSpacing.sm,
-  },
-  bubbleCell: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    margin: 4,
+  bubbleWrap: {
+    position: 'absolute',
+    top: 0,
   },
   bubbleCircle: {
+    borderWidth: 2.5,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 6,
-    elevation: 3,
+    opacity: 0.92,
   },
-  poppedPlaceholder: {
-    alignItems: 'center',
-    justifyContent: 'center',
+  bubbleHighlight: {
+    position: 'absolute',
+    top: 10,
+    left: 12,
+    width: 14,
+    height: 8,
+    borderRadius: 7,
+    backgroundColor: 'rgba(255,255,255,0.75)',
+    transform: [{ rotate: '-28deg' }],
   },
-  completedCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    padding: ThemeSpacing.lg,
-    borderRadius: ThemeRadius.lg,
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#6EE7B7',
-    marginBottom: ThemeSpacing.md,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: ThemeSpacing.md,
-  },
-  rewardActionBtn: {
-    backgroundColor: '#F59E0B',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.sm,
-    borderRadius: ThemeRadius.full,
-  },
-  againActionBtn: {
-    backgroundColor: ThemeColors.primary,
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.sm,
-    borderRadius: ThemeRadius.full,
-  },
-  returnBtn: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.md,
-    paddingVertical: ThemeSpacing.md,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-    marginTop: ThemeSpacing.md,
+  meadowFloor: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 22,
+    backgroundColor: '#BBF7D0',
+    borderTopWidth: 2,
+    borderTopColor: '#86EFAC',
   },
 });
