@@ -14,13 +14,15 @@ import {
   ScrollView,
   TextInput,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
 import {
-  ThemeColors,
   ThemeSpacing,
   ThemeRadius,
   ThemeShadow,
 } from '@/constants/theme';
+import { Ionicons } from '@expo/vector-icons';
+import { M2Colors } from './reading-support/tokens';
 import AppText from './AppText';
 import {
   getReadingTextOptions,
@@ -150,22 +152,29 @@ export default function ReadingTextSelectModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
+      <KeyboardAvoidingView
+        style={styles.modalOverlay}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={[styles.modalCard, ThemeShadow.lg]}>
           {/* Header */}
           <View style={styles.modalHeader}>
-            <View>
-              <AppText size="md" weight="extrabold" color={ThemeColors.primary}>
-                📖 කියවීම සඳහා පාඨයක් තෝරන්න
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <AppText size="md" weight="extrabold" color={M2Colors.text}>
+                පාඨයක් තෝරන්න
               </AppText>
-              <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 2 }}>
-                ලැයිස්තුවෙන් තෝරන්න හෝ නව පාඨයක් ඇතුළත් කරන්න
+              <AppText size="xs" color={M2Colors.textSecondary} style={{ marginTop: 2 }}>
+                ලැයිස්තුවෙන් තෝරන්න හෝ අලුතින් ලියන්න
               </AppText>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn} activeOpacity={0.7}>
-              <AppText size="md" color={ThemeColors.textMuted} weight="bold">
-                ✕
-              </AppText>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel="වසන්න"
+            >
+              <Ionicons name="close" size={20} color={M2Colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -179,12 +188,17 @@ export default function ReadingTextSelectModal({
               }}
               activeOpacity={0.8}
             >
+              <Ionicons
+                name="list-outline"
+                size={15}
+                color={activeTab === 'list' ? M2Colors.primary : M2Colors.textSecondary}
+              />
               <AppText
                 size="xs"
                 weight="bold"
-                color={activeTab === 'list' ? ThemeColors.primary : ThemeColors.textSecondary}
+                color={activeTab === 'list' ? M2Colors.primary : M2Colors.textSecondary}
               >
-                📚 ලැයිස්තුවෙන් තෝරන්න
+                ලැයිස්තුව
               </AppText>
             </TouchableOpacity>
 
@@ -196,12 +210,17 @@ export default function ReadingTextSelectModal({
               }}
               activeOpacity={0.8}
             >
+              <Ionicons
+                name="create-outline"
+                size={15}
+                color={activeTab === 'custom' ? M2Colors.primary : M2Colors.textSecondary}
+              />
               <AppText
                 size="xs"
                 weight="bold"
-                color={activeTab === 'custom' ? ThemeColors.primary : ThemeColors.textSecondary}
+                color={activeTab === 'custom' ? M2Colors.primary : M2Colors.textSecondary}
               >
-                ✏️ නව පාඨයක් ලියන්න
+                අලුතින් ලියමු
               </AppText>
             </TouchableOpacity>
           </View>
@@ -219,7 +238,7 @@ export default function ReadingTextSelectModal({
                   <AppText
                     size="xs"
                     weight={filterType === 'all' ? 'bold' : 'medium'}
-                    color={filterType === 'all' ? '#FFFFFF' : ThemeColors.textSecondary}
+                    color={filterType === 'all' ? '#FFFFFF' : M2Colors.textSecondary}
                   >
                     සියල්ල
                   </AppText>
@@ -233,7 +252,7 @@ export default function ReadingTextSelectModal({
                   <AppText
                     size="xs"
                     weight={filterType === 'word' ? 'bold' : 'medium'}
-                    color={filterType === 'word' ? '#FFFFFF' : ThemeColors.textSecondary}
+                    color={filterType === 'word' ? '#FFFFFF' : M2Colors.textSecondary}
                   >
                     වචන
                   </AppText>
@@ -247,7 +266,7 @@ export default function ReadingTextSelectModal({
                   <AppText
                     size="xs"
                     weight={filterType === 'short_sentence' ? 'bold' : 'medium'}
-                    color={filterType === 'short_sentence' ? '#FFFFFF' : ThemeColors.textSecondary}
+                    color={filterType === 'short_sentence' ? '#FFFFFF' : M2Colors.textSecondary}
                   >
                     කෙටි වාක්‍ය
                   </AppText>
@@ -273,34 +292,22 @@ export default function ReadingTextSelectModal({
                     >
                       <View style={{ flex: 1 }}>
                         <View style={styles.badgeRow}>
-                          <View
-                            style={[
-                              styles.typeBadge,
-                              {
-                                backgroundColor:
-                                  opt.textType === 'word' ? '#DBEAFE' : '#FEF3C7',
-                              },
-                            ]}
+                          <AppText
+                            size="xs"
+                            weight="bold"
+                            color={opt.textType === 'word' ? M2Colors.medium : M2Colors.challenge}
                           >
-                            <AppText
-                              size="xs"
-                              weight="bold"
-                              color={opt.textType === 'word' ? '#1D4ED8' : '#B45309'}
-                            >
-                              {opt.textType === 'word' ? '🔤 වචනය' : '📝 කෙටි වාක්‍යය'}
-                            </AppText>
-                          </View>
-                          <View style={styles.gradeBadge}>
-                            <AppText size="xs" color={ThemeColors.textMuted}>
-                              ශ්‍රේණිය {opt.gradeLevel}
-                            </AppText>
-                          </View>
+                            {opt.textType === 'word' ? 'වචනය' : 'වාක්‍යය'}
+                          </AppText>
+                          <AppText size="xs" color={M2Colors.textMuted}>
+                            · {opt.gradeLevel} ශ්‍රේණිය
+                          </AppText>
                         </View>
                         <AppText
                           size="lg"
                           weight="extrabold"
-                          color={ThemeColors.textPrimary}
-                          style={{ marginTop: 4 }}
+                          color={M2Colors.text}
+                          style={{ marginTop: 4, lineHeight: 30 }}
                         >
                           {opt.text}
                         </AppText>
@@ -312,7 +319,7 @@ export default function ReadingTextSelectModal({
                           isSelected && styles.radioCircleSelected,
                         ]}
                       >
-                        {isSelected && <View style={styles.radioDot} />}
+                        {isSelected && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
                       </View>
                     </TouchableOpacity>
                   );
@@ -321,8 +328,8 @@ export default function ReadingTextSelectModal({
             </View>
           ) : (
             <ScrollView style={styles.customContainer} showsVerticalScrollIndicator={false}>
-              <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-                සිංහල වචනයක් හෝ කෙටි වාක්‍යයක් ඇතුළත් කරන්න:
+              <AppText size="xs" weight="bold" color={M2Colors.textSecondary}>
+                සිංහල වචනයක් හෝ කෙටි වාක්‍යයක් ලියන්න:
               </AppText>
 
               <TextInput
@@ -330,7 +337,7 @@ export default function ReadingTextSelectModal({
                 value={customInput}
                 onChangeText={handleCustomInputChange}
                 placeholder="උදා: කුරුල්ලා හෝ මම පාසල් යමි"
-                placeholderTextColor={ThemeColors.textMuted}
+                placeholderTextColor={M2Colors.textMuted}
                 multiline
                 numberOfLines={3}
                 textAlignVertical="top"
@@ -338,39 +345,39 @@ export default function ReadingTextSelectModal({
 
               {/* Informational Non-editable Child Profile Grade Label */}
               <View style={styles.gradeInfoCard}>
-                <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-                  🎓 ශ්‍රේණිය (Grade):
+                <AppText size="xs" weight="bold" color={M2Colors.textSecondary}>
+                  ශ්‍රේණිය
                 </AppText>
                 {profileGrade ? (
                   <View style={styles.gradeInfoBadge}>
-                    <AppText size="xs" weight="extrabold" color={ThemeColors.primary}>
-                      ශ්‍රේණිය {profileGrade} (Child Profile)
+                    <AppText size="xs" weight="extrabold" color={M2Colors.primary}>
+                      {profileGrade} ශ්‍රේණිය
                     </AppText>
                   </View>
                 ) : (
                   <View style={styles.missingGradeBadge}>
-                    <AppText size="xs" weight="bold" color="#DC2626">
-                      ⚠️ පැතිකඩෙහි ශ්‍රේණියක් සකසා නැත
+                    <AppText size="xs" weight="bold" color={M2Colors.errorText}>
+                      ශ්‍රේණිය සකසා නැත
                     </AppText>
                   </View>
                 )}
               </View>
               {!profileGrade && (
-                <AppText size="xs" color="#DC2626" style={{ marginTop: 4 }}>
-                  කරුණාකර පළමුව ඔබගේ පැතිකඩ වෙත ගොස් ශ්‍රේණිය (Grade 1-3) තෝරන්න.
+                <AppText size="xs" color={M2Colors.errorText} style={{ marginTop: 4 }}>
+                  කරුණාකර පළමුව පැතිකඩෙහි ශ්‍රේණිය (1-3) තෝරන්න.
                 </AppText>
               )}
 
               {/* Text Type Selector */}
               <View style={styles.selectorSection}>
-                <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-                  📝 පාඨ වර්ගය (Text Type):
+                <AppText size="xs" weight="bold" color={M2Colors.textSecondary}>
+                  වර්ගය
                 </AppText>
                 <View style={styles.selectorPillRow}>
                   {(
                     [
-                      { key: 'word', label: '🔤 වචනය (Word)' },
-                      { key: 'short sentence', label: '📄 කෙටි වාක්‍යය (Short Sentence)' },
+                      { key: 'word', label: 'වචනය' },
+                      { key: 'short sentence', label: 'කෙටි වාක්‍යය' },
                     ] as const
                   ).map((t) => {
                     const isSelected = customTextType === t.key;
@@ -390,7 +397,7 @@ export default function ReadingTextSelectModal({
                         <AppText
                           size="xs"
                           weight={isSelected ? 'extrabold' : 'semibold'}
-                          color={isSelected ? '#FFFFFF' : ThemeColors.textSecondary}
+                          color={isSelected ? '#FFFFFF' : M2Colors.textSecondary}
                         >
                           {t.label}
                         </AppText>
@@ -402,8 +409,8 @@ export default function ReadingTextSelectModal({
 
               {validationError ? (
                 <View style={styles.errorBanner}>
-                  <AppText size="xs" weight="bold" color="#DC2626">
-                    ⚠️ {validationError}
+                  <AppText size="xs" weight="bold" color={M2Colors.errorText}>
+                    {validationError}
                   </AppText>
                 </View>
               ) : null}
@@ -411,16 +418,16 @@ export default function ReadingTextSelectModal({
               <TouchableOpacity
                 style={styles.confirmBtn}
                 onPress={handleConfirmCustom}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
               >
                 <AppText size="sm" weight="extrabold" color="#FFFFFF">
-                  ✓ මෙම පාඨය තෝරාගන්න
+                  මෙම පාඨය තෝරන්න
                 </AppText>
               </TouchableOpacity>
             </ScrollView>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -428,14 +435,14 @@ export default function ReadingTextSelectModal({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    backgroundColor: 'rgba(15, 30, 20, 0.42)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: ThemeSpacing.md,
   },
   modalCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.xl,
+    borderRadius: 24,
     padding: ThemeSpacing.lg,
     width: '100%',
     maxWidth: 520,
@@ -448,24 +455,29 @@ const styles = StyleSheet.create({
     marginBottom: ThemeSpacing.md,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: M2Colors.surfaceMuted,
     justifyContent: 'center',
     alignItems: 'center',
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#F8FAFC',
-    borderRadius: ThemeRadius.md,
+    backgroundColor: M2Colors.surfaceMuted,
+    borderRadius: 14,
     padding: 4,
     marginBottom: ThemeSpacing.md,
+    gap: 4,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: ThemeRadius.sm,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    minHeight: 42,
+    borderRadius: 10,
     alignItems: 'center',
   },
   tabBtnActive: {
@@ -478,16 +490,18 @@ const styles = StyleSheet.create({
   filterRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: ThemeSpacing.sm,
+    marginBottom: ThemeSpacing.sm + 2,
   },
   filterPill: {
-    paddingVertical: 4,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    backgroundColor: '#F1F5F9',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: ThemeRadius.full,
+    backgroundColor: M2Colors.surfaceMuted,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   filterPillActive: {
-    backgroundColor: ThemeColors.primary,
+    backgroundColor: M2Colors.primary,
   },
   optionsScroll: {
     maxHeight: 320,
@@ -495,85 +509,74 @@ const styles = StyleSheet.create({
   optionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFDF7',
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    borderRadius: ThemeRadius.md,
+    backgroundColor: M2Colors.surface,
+    borderWidth: 1,
+    borderColor: M2Colors.borderSubtle,
+    borderRadius: 16,
     padding: ThemeSpacing.md,
     marginBottom: ThemeSpacing.sm,
   },
   optionCardSelected: {
-    borderColor: ThemeColors.primary,
-    backgroundColor: '#F0FDF4',
+    borderColor: M2Colors.primary,
+    borderWidth: 1.5,
+    backgroundColor: M2Colors.primarySoft,
   },
   badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  typeBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  gradeBadge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
+    gap: 4,
   },
   radioCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     borderWidth: 2,
-    borderColor: '#CBD5E1',
+    borderColor: M2Colors.border,
     justifyContent: 'center',
     alignItems: 'center',
-    marginLeft: 10,
+    marginLeft: 12,
   },
   radioCircleSelected: {
-    borderColor: ThemeColors.primary,
-  },
-  radioDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: ThemeColors.primary,
+    borderColor: M2Colors.primary,
+    backgroundColor: M2Colors.primary,
   },
   customContainer: {
     paddingVertical: ThemeSpacing.sm,
   },
   textInput: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1.5,
-    borderColor: '#CBD5E1',
-    borderRadius: ThemeRadius.md,
+    backgroundColor: M2Colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: M2Colors.border,
+    borderRadius: 16,
     padding: ThemeSpacing.md,
     fontSize: 18,
-    color: ThemeColors.textPrimary,
+    lineHeight: 28,
+    color: M2Colors.text,
     minHeight: 100,
     marginTop: ThemeSpacing.sm,
     fontFamily: Platform.OS === 'ios' ? 'System' : 'normal',
   },
   errorBanner: {
-    backgroundColor: '#FEF2F2',
+    backgroundColor: M2Colors.warningSoft,
     borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: ThemeRadius.sm,
-    padding: 8,
-    marginTop: 8,
+    borderColor: M2Colors.warningBorder,
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 10,
   },
   confirmBtn: {
-    backgroundColor: ThemeColors.primary,
-    borderRadius: ThemeRadius.md,
-    paddingVertical: 12,
+    backgroundColor: M2Colors.primary,
+    borderRadius: 16,
+    paddingVertical: 14,
+    minHeight: 48,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: ThemeSpacing.md,
-    ...ThemeShadow.sm,
+    borderBottomWidth: 3,
+    borderBottomColor: M2Colors.primaryDark,
   },
   selectorSection: {
-    marginTop: ThemeSpacing.sm,
+    marginTop: ThemeSpacing.sm + 2,
   },
   selectorPillRow: {
     flexDirection: 'row',
@@ -582,41 +585,37 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   selectorPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 40,
+    justifyContent: 'center',
     borderRadius: ThemeRadius.full,
-    borderWidth: 1.5,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: M2Colors.border,
+    backgroundColor: M2Colors.surfaceMuted,
   },
   selectorPillActive: {
-    backgroundColor: ThemeColors.primary,
-    borderColor: ThemeColors.primary,
+    backgroundColor: M2Colors.primary,
+    borderColor: M2Colors.primary,
   },
   gradeInfoCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: ThemeRadius.md,
-    paddingHorizontal: 12,
+    backgroundColor: M2Colors.surfaceMuted,
+    borderRadius: 14,
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    marginTop: ThemeSpacing.sm,
+    marginTop: ThemeSpacing.sm + 2,
   },
   gradeInfoBadge: {
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
+    backgroundColor: M2Colors.primarySoft,
     borderRadius: ThemeRadius.full,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   missingGradeBadge: {
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
+    backgroundColor: M2Colors.warningSoft,
     borderRadius: ThemeRadius.full,
     paddingHorizontal: 10,
     paddingVertical: 4,

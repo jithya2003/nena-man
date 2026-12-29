@@ -7,6 +7,7 @@ import {
   Animated,
   Modal,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -41,6 +42,16 @@ import { useDyslexiaTheme } from '@/context/ThemeContext';
 import { LoadingView, ErrorView, OfflineBanner } from '@/components/shared-states';
 import { USE_MOCK_READING_ANALYSIS } from '@/config/flags';
 import RecordingPlayback from '@/components/RecordingPlayback';
+import { Ionicons } from '@expo/vector-icons';
+import SupportPath from '@/components/reading-support/SupportPath';
+import {
+  WordFocusCard,
+  SyllableSplitCard,
+  AudioSupportCard,
+  SimplificationCard,
+} from '@/components/reading-support/SupportActivityCard';
+import { M2Colors, M2StepMeta, getDifficultyMeta } from '@/components/reading-support/tokens';
+import { useReducedMotion } from '@/components/reading-support/useReducedMotion';
 
 // Curated 3 Core Sentences for Interactive Demo with Reading Rate & Audio Comparison Metadata
 const PRACTICE_SENTENCES = [
@@ -421,24 +432,76 @@ export default function SpeechSessionScreen() {
     return getTextDifficulty(targetSinhala);
   }, [targetSinhala]);
 
-  // SOURCE OF TRUTH: Backend support.support_path if m2Analysis is available!
+  // Activity type helper (single word vs short sentence)
+  const isSingleWord = useMemo(() => {
+    const words = targetSinhala.trim().split(/\s+/).filter(Boolean);
+    return m2Analysis?.text_type === 'word' || words.length <= 1;
+  }, [m2Analysis?.text_type, targetSinhala]);
+
+  // SOURCE OF TRUTH: Backend support.support_path (when available) or local eligibility rules.
+  // Mandatory support stages (applicable ≠ unlocked):
+  //   - Level 1: Focus Highlight (words for sentences, akuru for individual words)
+  //   - Level 3: Audio Support
+  // Conditional stages (2: Akuru Split, 4: Simplification) remain strictly governed
+  // by existing eligibility rules — inapplicable stages are omitted completely.
   const applicableSupportLevels: SupportLevelNumber[] = useMemo(() => {
-    if (m2Analysis && m2Analysis.support && Array.isArray(m2Analysis.support.support_path)) {
-      return m2Analysis.support.support_path as SupportLevelNumber[];
-    }
-    return (
-      difficultyResult.applicableSupportLevels ||
-      getApplicableSupportLevels({
-        maxSupportLevel: difficultyResult.maxSupportLevel,
-        splitNeeded: difficultyResult.splitNeeded,
-        simplificationNeeded: difficultyResult.simplificationNeeded,
-        simplifiedText:
-          difficultyResult.simplifiedText ||
-          (isPracticeSentenceMatch ? currentSentence?.simplifiedSinhala : undefined) ||
-          null,
-      })
-    );
+    const baseLevels: SupportLevelNumber[] =
+      m2Analysis && m2Analysis.support && Array.isArray(m2Analysis.support.support_path)
+        ? (m2Analysis.support.support_path as SupportLevelNumber[])
+        : difficultyResult.applicableSupportLevels ||
+          getApplicableSupportLevels({
+            maxSupportLevel: difficultyResult.maxSupportLevel,
+            splitNeeded: difficultyResult.splitNeeded,
+            simplificationNeeded: difficultyResult.simplificationNeeded,
+            simplifiedText:
+              difficultyResult.simplifiedText ||
+              (isPracticeSentenceMatch ? currentSentence?.simplifiedSinhala : undefined) ||
+              null,
+          });
+
+    const allowedSet = new Set<SupportLevelNumber>(baseLevels);
+    allowedSet.add(1);
+    allowedSet.add(3);
+    return ([1, 2, 3, 4] as SupportLevelNumber[]).filter((lvl) => allowedSet.has(lvl));
   }, [m2Analysis, difficultyResult, isPracticeSentenceMatch, currentSentence]);
+
+  // Unified eligibility guard: a support option can ONLY be accessed manually when
+  // it is BOTH applicable to this text AND already unlocked by progressive rules.
+  const unlockedSupportLevels: SupportLevelNumber[] = useMemo(() => {
+    return applicableSupportLevels.filter((lvl) => unlockedLevels.includes(lvl));
+  }, [applicableSupportLevels, unlockedLevels]);
+
+  const isSupportLevelAccessible = useCallback(
+    (lvl: SupportLevelNumber): boolean => {
+      return applicableSupportLevels.includes(lvl) && unlockedLevels.includes(lvl);
+    },
+    [applicableSupportLevels, unlockedLevels]
+  );
+
+  const activateSupportLevel = useCallback(
+    (lvl: SupportLevelNumber): boolean => {
+      if (!isSupportLevelAccessible(lvl)) {
+        return false;
+      }
+      setCurrentSupportLevel(lvl);
+      return true;
+    },
+    [isSupportLevelAccessible]
+  );
+
+  // Help ("උදව්") button handler: strictly restricted to currently unlocked applicable stages.
+  // Never bypasses locked or inapplicable support options.
+  const handleHelpPress = useCallback(() => {
+    if (unlockedSupportLevels.length === 0) {
+      return;
+    }
+    const currentIdx = unlockedSupportLevels.indexOf(currentSupportLevel as SupportLevelNumber);
+    const targetLevel =
+      currentIdx === -1
+        ? unlockedSupportLevels[unlockedSupportLevels.length - 1]
+        : unlockedSupportLevels[(currentIdx + 1) % unlockedSupportLevels.length];
+    activateSupportLevel(targetLevel);
+  }, [unlockedSupportLevels, currentSupportLevel, activateSupportLevel]);
 
   // SOURCE OF TRUTH: Backend predicted difficulty level
   const predictedDifficulty: DifficultyLevel = useMemo(() => {
@@ -465,7 +528,11 @@ export default function SpeechSessionScreen() {
   // Level 1 Focus Highlight progression index
   const [activeHighlightIndex, setActiveHighlightIndex] = useState<number>(0);
 
-  // Automatically cycle active highlighted unit (akuru or word) when Level 1 is active
+  // Respect OS reduced-motion setting for M2 purposeful transitions
+  const reduceMotion = useReducedMotion();
+  const modeAnim = useRef(new Animated.Value(1)).current;
+
+  // Restore original automatic sequential highlighting (1200ms cycle) when Level 1 is active
   useEffect(() => {
     if (currentSupportLevel !== 1) {
       setActiveHighlightIndex(0);
@@ -487,6 +554,20 @@ export default function SpeechSessionScreen() {
 
     return () => clearInterval(interval);
   }, [currentSupportLevel, targetSinhala, m2Analysis?.text_type, highlightUnits]);
+
+  // Smooth fade/slide transition inside the single adaptive reading card
+  useEffect(() => {
+    if (reduceMotion) {
+      modeAnim.setValue(1);
+      return;
+    }
+    modeAnim.setValue(0.35);
+    Animated.timing(modeAnim, {
+      toValue: 1,
+      duration: 220,
+      useNativeDriver: true,
+    }).start();
+  }, [currentSupportLevel, targetSinhala, reduceMotion, modeAnim]);
 
   // Reset support ladder whenever the target reading text changes
   useEffect(() => {
@@ -970,131 +1051,61 @@ export default function SpeechSessionScreen() {
     resultAnim.setValue(0);
   }, [session, resultAnim, interactionTracker, stopActiveSpeech]);
 
-  // Dedicated Active Support Renderer (Research Component: M2)
-  const renderActiveSupport = (showTryAgain: boolean = false) => {
-    if (currentSupportLevel === 0) {
-      if (showTryAgain && !analysisResult?.isAccurate) {
-        return (
-          <View
-            style={[
-              styles.ladderCard,
-              ThemeShadow.sm,
-              styles.ladderCardCurrent,
-              { marginBottom: ThemeSpacing.sm },
-            ]}
-          >
-            <TouchableOpacity
-              style={styles.ladderTryAgainBtn}
-              onPress={handleReset}
-              activeOpacity={0.85}
-            >
-              <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                → නැවත කියවමු (Try Again) 🎙️
-              </AppText>
-            </TouchableOpacity>
-          </View>
-        );
+  // Guarantee resultCard becomes visible whenever a session finishes with a result
+  // (prevents getting stuck at opacity: 0 after retryStep / retryPipeline / state sync)
+  useEffect(() => {
+    if (
+      (session.sessionStatus === 'done' || session.sessionStatus === 'partial_error') &&
+      analysisResult
+    ) {
+      Animated.spring(resultAnim, {
+        toValue: 1,
+        tension: 50,
+        friction: 8,
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [session.sessionStatus, analysisResult, resultAnim]);
+
+  // Unified recording start/stop handler — strictly independent of support-stage locking
+  const handlePrimaryMicPress = useCallback(async () => {
+    interactionTracker.recordTap();
+    if (session.isRecording || session.sessionStatus === 'recording') {
+      await session.stopRecording();
+      return;
+    }
+    stopActiveSpeech();
+    setLockedExpectedText(candidateExpectedText);
+    try {
+      const started = await session.startRecording();
+      if (!started) {
+        setLockedExpectedText(null);
       }
-      return null;
+    } catch {
+      setLockedExpectedText(null);
     }
+  }, [interactionTracker, session, stopActiveSpeech, candidateExpectedText]);
 
-    if (!applicableSupportLevels.includes(currentSupportLevel as any)) {
-      return null;
-    }
+  // Renders the body content inside the SINGLE adaptive reading card.
+  // Eliminates duplicate sentences: switching support stages replaces the reading area in-place.
+  const renderAdaptiveReadingContent = () => {
+    const activeLevel =
+      currentSupportLevel !== 0 && applicableSupportLevels.includes(currentSupportLevel as any)
+        ? currentSupportLevel
+        : 0;
 
-    if (currentSupportLevel === 1) {
-      const words = targetSinhala.trim().split(/\s+/).filter(Boolean);
-      const isWord = (m2Analysis?.text_type === 'word') || words.length <= 1;
-
+    if (activeLevel === 1) {
       return (
-        <View
-          style={[
-            styles.ladderCard,
-            ThemeShadow.sm,
-            styles.ladderCardCurrent,
-            { marginBottom: ThemeSpacing.sm },
-          ]}
-        >
-          <View style={styles.syllablesInsideSection}>
-            <View style={styles.highlightPill}>
-              <AppText size="xs" weight="extrabold" color="#92400E">
-                🌟 වචන ඉස්මතු කිරීම (Focus Highlight)
-              </AppText>
-            </View>
-
-            {isWord ? (
-              // Level 1 Focus Highlight for Word: akuru-by-akuru focus while keeping word visually together
-              <View style={[styles.inlineWordFocusRow, { marginTop: 8 }]}>
-                {splitSinhalaGraphemes(targetSinhala.trim()).map((akuru, idx) => {
-                  const isFocused = idx === activeHighlightIndex;
-                  return (
-                    <TouchableOpacity
-                      key={idx}
-                      activeOpacity={0.8}
-                      onPress={() => setActiveHighlightIndex(idx)}
-                      style={[
-                        styles.inlineAkuruFocusBox,
-                        isFocused && styles.inlineAkuruFocusBoxActive,
-                      ]}
-                    >
-                      <AppText
-                        size="xxl"
-                        weight="extrabold"
-                        color={isFocused ? '#B45309' : '#1F2937'}
-                        style={styles.sentenceText}
-                      >
-                        {akuru}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : (
-              // Level 1 Focus Highlight for Short Sentence: word-level progression
-              <View style={[styles.highlightUnitsRow, { marginTop: 6 }]}>
-                {highlightUnits.map((unit, idx) => {
-                  const isFocused = idx === activeHighlightIndex;
-                  return (
-                    <TouchableOpacity
-                      key={idx}
-                      activeOpacity={0.8}
-                      onPress={() => setActiveHighlightIndex(idx)}
-                      style={[
-                        styles.highlightUnitChip,
-                        isFocused && styles.highlightUnitChipActive,
-                      ]}
-                    >
-                      <AppText
-                        size="xxl"
-                        weight="extrabold"
-                        color={isFocused ? '#92400E' : '#78350F'}
-                        style={styles.sentenceText}
-                      >
-                        {unit}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            )}
-
-            {showTryAgain && !analysisResult?.isAccurate && (
-              <TouchableOpacity
-                style={styles.ladderTryAgainBtn}
-                onPress={handleReset}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                  → නැවත කියවමු (Try Again) 🎙️
-                </AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
+        <WordFocusCard
+          isWord={isSingleWord}
+          graphemes={splitSinhalaGraphemes(targetSinhala.trim())}
+          highlightUnits={highlightUnits}
+          activeHighlightIndex={activeHighlightIndex}
+        />
       );
     }
 
-    if (currentSupportLevel === 2) {
+    if (activeLevel === 2) {
       const words = targetSinhala.trim().split(/\s+/).filter(Boolean);
       const isMultiWord = words.length > 1;
 
@@ -1114,127 +1125,30 @@ export default function SpeechSessionScreen() {
             : splitSinhalaGraphemes(targetSinhala);
 
       return (
-        <View
-          style={[
-            styles.ladderCard,
-            ThemeShadow.sm,
-            styles.ladderCardCurrent,
-            { marginBottom: ThemeSpacing.sm },
-          ]}
-        >
-          <View style={styles.syllablesInsideSection}>
-            <AppText size="xs" weight="bold" color="#047857" style={{ marginBottom: 6 }}>
-              🔤 වෙන් කළ කොටස් (Akuru / Orthographic Units):
-            </AppText>
-            {isMultiWord ? (
-              <View style={styles.sentenceGroups}>
-                {segmentedWords.map((wordGroup, wIdx) => (
-                  <View key={`word-${wIdx}-${wordGroup.word}`} style={styles.wordGroup}>
-                    <View style={styles.wordPartsRow}>
-                      {wordGroup.parts.map((part, pIdx) => (
-                        <View key={`part-${wIdx}-${pIdx}`} style={styles.syllableChip}>
-                          <AppText size="md" weight="extrabold" color={ThemeColors.primary}>
-                            {part}
-                          </AppText>
-                        </View>
-                      ))}
-                    </View>
-                    <AppText size="xs" weight="semibold" color={ThemeColors.textMuted} style={styles.wordSubLabel}>
-                      {wordGroup.word}
-                    </AppText>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <View style={styles.syllablesRow}>
-                {fallbackParts.map((part, i) => (
-                  <View key={i} style={styles.syllableChip}>
-                    <AppText size="md" weight="extrabold" color={ThemeColors.primary}>
-                      {part}
-                    </AppText>
-                  </View>
-                ))}
-              </View>
-            )}
-            {showTryAgain && !analysisResult?.isAccurate && (
-              <TouchableOpacity
-                style={styles.ladderTryAgainBtn}
-                onPress={handleReset}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                  → නැවත කියවමු (Try Again) 🎙️
-                </AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
+        <SyllableSplitCard
+          isMultiWord={isMultiWord}
+          segmentedWords={segmentedWords}
+          fallbackParts={fallbackParts}
+        />
       );
     }
 
-    if (currentSupportLevel === 3) {
+    if (activeLevel === 3) {
       return (
-        <View
-          style={[
-            styles.ladderCard,
-            ThemeShadow.sm,
-            styles.ladderCardCurrent,
-            { marginBottom: ThemeSpacing.sm },
-          ]}
-        >
-          <View style={styles.audioSupportInsideSection}>
-            <AppText size="xs" weight="bold" color="#047857" style={{ marginBottom: 6 }}>
-              🔊 ශ්‍රව්‍ය සහාය (Audio Support):
-            </AppText>
-            {audioAssistance ? (<>
-            <TouchableOpacity
-              style={[
-                styles.audioSupportActionBtn,
-                playingAudio === 'target' && styles.audioSupportActionBtnActive,
-              ]}
-              onPress={() => handlePlayAudio('target')}
-              activeOpacity={0.8}
-            >
-              <AppText
-                size="xs"
-                weight="extrabold"
-                color={playingAudio === 'target' ? '#FFFFFF' : '#047857'}
-              >
-                {playingAudio === 'target'
-                  ? `🔊 ${t('support.audio.playing')}`
-                  : '🔊 හඬ අසමු'}
-              </AppText>
-            </TouchableOpacity>
-            {ttsError && (
-              <AppText size="xs" color="#DC2626" weight="bold" style={{ marginTop: 6 }}>
-                ⚠️ {ttsError}
-              </AppText>
-            )}
-            <AppText size="xs" color={ThemeColors.textMuted} style={{ marginTop: 6 }}>
-              ඔබට අවශ්‍ය වාර ගණනක් ශ්‍රවණය කළ හැක (Replay as many times as you like).
-            </AppText>
-            </>) : (
-              <AppText size="sm" weight="bold" color={ThemeColors.textSecondary}>
-                {t('support.audio.off')}
-              </AppText>
-            )}
-            {showTryAgain && !analysisResult?.isAccurate && (
-              <TouchableOpacity
-                style={styles.ladderTryAgainBtn}
-                onPress={handleReset}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                  → නැවත කියවමු (Try Again) 🎙️
-                </AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
+        <AudioSupportCard
+          readingText={expectedReadingText}
+          audioAssistance={audioAssistance}
+          isPlaying={playingAudio === 'target'}
+          playingLabel={t('support.audio.playing')}
+          audioOffLabel={t('support.audio.off')}
+          ttsError={ttsError}
+          onPlay={() => handlePlayAudio('target')}
+          onStop={stopActiveSpeech}
+        />
       );
     }
 
-    if (currentSupportLevel === 4) {
+    if (activeLevel === 4) {
       const simplificationNeeded = Boolean(
         m2Analysis?.simplification?.needed ??
         m2Analysis?.support?.simplification_needed ??
@@ -1253,68 +1167,29 @@ export default function SpeechSessionScreen() {
           (isPracticeSentenceMatch ? currentSentence?.simplifiedSinhala : undefined));
 
       return (
-        <View
-          style={[
-            styles.ladderCard,
-            ThemeShadow.sm,
-            styles.ladderCardCurrent,
-            { marginBottom: ThemeSpacing.sm },
-          ]}
-        >
-          <View style={styles.simplificationInsideSection}>
-            <View style={styles.simplificationBox}>
-              <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-                Original:
-              </AppText>
-              <AppText size="sm" weight="extrabold" color={ThemeColors.textPrimary} style={{ marginTop: 2 }}>
-                {targetSinhala}
-              </AppText>
-            </View>
-
-            {isSimpAvailable && simplifiedText ? (
-              <View style={[styles.simplificationBox, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', marginTop: 6 }]}>
-                <AppText size="xs" weight="extrabold" color="#047857">
-                  සරල කළ වාක්‍යය:
-                </AppText>
-                <AppText size="md" weight="extrabold" color="#047857" style={{ marginTop: 2 }}>
-                  {simplifiedText}
-                </AppText>
-              </View>
-            ) : (
-              <View style={[styles.simplificationBox, { backgroundColor: '#F8FAFC', borderColor: '#CBD5E1', marginTop: 6 }]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <AppText size="sm">ℹ️</AppText>
-                  <AppText size="xs" weight="extrabold" color="#334155">
-                    AI වාක්‍ය සරල කිරීම
-                  </AppText>
-                </View>
-                <AppText size="xs" color="#475569" style={{ marginTop: 4, lineHeight: 18 }}>
-                  {simplificationNeeded
-                    ? 'මෙම වාක්‍යය සඳහා විශ්වාසදායක සරල කිරීමක් ලබා දිය නොහැක. වෙනත් වාක්‍යයක් උත්සාහ කරන්න.'
-                    : 'මෙම වාක්‍යයට සරල කිරීම අවශ්‍ය නොවේ. සංකීර්ණ හෝ දිගු වාක්‍ය සඳහා AI සරල කිරීමේ සහාය ලබා දේ.'}
-                </AppText>
-              </View>
-            )}
-
-            {
-              showTryAgain && !analysisResult?.isAccurate && (
-                <TouchableOpacity
-                  style={styles.ladderTryAgainBtn}
-                  onPress={handleReset}
-                  activeOpacity={0.85}
-                >
-                  <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                    → නැවත කියවමු (Try Again) 🎙️
-                  </AppText>
-                </TouchableOpacity>
-              )
-            }
-          </View >
-        </View >
+        <SimplificationCard
+          originalText={targetSinhala}
+          simplifiedText={simplifiedText}
+          isSimpAvailable={isSimpAvailable}
+          simplificationNeeded={simplificationNeeded}
+        />
       );
     }
 
-    return null;
+    // Level 0 (Independent Attempt): clean original reading passage
+    return (
+      <View style={styles.sentenceDisplay}>
+        <AppText
+          size="xxl"
+          weight="extrabold"
+          color={M2Colors.text}
+          align="center"
+          style={styles.sentenceText}
+        >
+          {expectedReadingText}
+        </AppText>
+      </View>
+    );
   };
 
   return (
@@ -1338,11 +1213,8 @@ export default function SpeechSessionScreen() {
         </TouchableOpacity>
 
         <View style={styles.titleBlock}>
-          <AppText size="md" weight="extrabold" color={ThemeColors.primary}>
-            AI කථන පුහුණු සැසිය
-          </AppText>
-          <AppText size="xs" color={ThemeColors.textSecondary}>
-            ස්වයංක්‍රීය කථන සහ උච්චාරණ විශ්ලේෂකය
+          <AppText size="lg" weight="extrabold" color={M2Colors.text}>
+            කියවමු!
           </AppText>
         </View>
 
@@ -1383,107 +1255,207 @@ export default function SpeechSessionScreen() {
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* ── Sentence Card with Progressive Support (M2) ─────────────────── */}
-        <View style={[styles.sentenceCard, ThemeShadow.sm]}>
-          {/* Target Text Header */}
+        <View style={styles.sentenceCard}>
+          {/* Compact Top Meta Row: Labeled difficulty badge + accessible Help button */}
           <View style={styles.textSelectorRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1 }}>
-              <View style={styles.targetLabelBadge}>
-                <AppText size="xs" weight="extrabold" color={ThemeColors.primary}>
-                  📖 කියවිය යුතු පාඨය:
-                </AppText>
-              </View>
-
-              {/* Child-Friendly Difficulty Badge (M2 Backend Source of Truth) */}
-              <View
-                style={[
-                  styles.difficultyBadge,
-                  predictedDifficulty === 'Easy' && styles.difficultyBadgeEasy,
-                  predictedDifficulty === 'Medium' && styles.difficultyBadgeMedium,
-                  predictedDifficulty === 'Hard' && styles.difficultyBadgeHard,
-                ]}
-              >
-                <AppText
-                  size="xs"
-                  weight="extrabold"
-                  color={
-                    predictedDifficulty === 'Easy'
-                      ? '#047857'
-                      : predictedDifficulty === 'Medium'
-                        ? '#B45309'
-                        : '#DC2626'
-                  }
-                >
-                  {predictedDifficulty === 'Easy'
-                    ? '🟢 පහසු (Easy)'
-                    : predictedDifficulty === 'Medium'
-                      ? '🟡 මධ්‍යම (Medium)'
-                      : '🔴 අභියෝගාත්මක (Hard)'}
-                </AppText>
-              </View>
-            </View>
-
-            {/* Need Help Button if further supports are available along support_path */}
-            {getNextValidSupportLevel(currentSupportLevel, applicableSupportLevels) !== null && (
-              <TouchableOpacity
-                style={styles.needHelpBtn}
-                onPress={() => advanceSupportLevel(currentSupportLevel)}
-                activeOpacity={0.8}
-              >
-                <AppText size="xs" weight="extrabold" color={ThemeColors.primary}>
-                  💡 උදව් අවශ්‍යයි (Need Help)
-                </AppText>
-              </TouchableOpacity>
-            )}
-
-            {!params.selectedText && !m2Analysis && (
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                {PRACTICE_SENTENCES.map((t, i) => (
-                  <TouchableOpacity
-                    key={t.id}
-                    disabled={session.isRecording || session.isProcessing}
+            {(() => {
+              const diffMeta = getDifficultyMeta(predictedDifficulty);
+              return (
+                <View style={styles.difficultyBlock}>
+                  <AppText size="xs" weight="semibold" color={M2Colors.textMuted} style={styles.difficultyLabel}>
+                    දුෂ්කරතා මට්ටම
+                  </AppText>
+                  <View
+                    accessibilityLabel={diffMeta.accessibilityLabel}
                     style={[
-                      styles.textPill,
-                      currentTextIndex === i && styles.textPillActive,
-                      (session.isRecording || session.isProcessing) && { opacity: 0.5 },
+                      styles.difficultyBadge,
+                      {
+                        backgroundColor: diffMeta.bg,
+                        borderColor: diffMeta.border,
+                      },
                     ]}
-                    onPress={() => {
-                      if (session.isRecording || session.isProcessing) return;
-                      setCurrentTextIndex(i);
-                      handleReset();
-                    }}
-                    activeOpacity={0.8}
                   >
+                    <Ionicons name={diffMeta.icon} size={14} color={diffMeta.color} />
+                    <AppText size="xs" weight="extrabold" color={diffMeta.color}>
+                      {diffMeta.label}
+                    </AppText>
+                  </View>
+                </View>
+              );
+            })()}
+
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+              {!params.selectedText && !m2Analysis && (
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  {PRACTICE_SENTENCES.map((t, i) => (
+                    <TouchableOpacity
+                      key={t.id}
+                      disabled={session.isRecording || session.isProcessing}
+                      style={[
+                        styles.textPill,
+                        currentTextIndex === i && styles.textPillActive,
+                        (session.isRecording || session.isProcessing) && { opacity: 0.5 },
+                      ]}
+                      onPress={() => {
+                        if (session.isRecording || session.isProcessing) return;
+                        setCurrentTextIndex(i);
+                        handleReset();
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`වාක්‍යය ${i + 1}`}
+                    >
+                      <AppText
+                        size="xs"
+                        weight={currentTextIndex === i ? 'extrabold' : 'semibold'}
+                        color={currentTextIndex === i ? '#FFFFFF' : M2Colors.textSecondary}
+                      >
+                        {i + 1}
+                      </AppText>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+
+              {/* Compact Need Help Button — strictly gated to unlocked applicable stages */}
+              {(() => {
+                const hasUnlockedSupport = unlockedSupportLevels.length > 0;
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.needHelpBtn,
+                      !hasUnlockedSupport && styles.needHelpBtnLocked,
+                    ]}
+                    disabled={!hasUnlockedSupport}
+                    onPress={handleHelpPress}
+                    activeOpacity={hasUnlockedSupport ? 0.8 : 1}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: !hasUnlockedSupport }}
+                    accessibilityLabel={
+                      hasUnlockedSupport ? 'උදව්' : 'උදව් — පළමුව කියවා උත්සාහ කරන්න'
+                    }
+                  >
+                    <Ionicons
+                      name={hasUnlockedSupport ? 'bulb-outline' : 'lock-closed-outline'}
+                      size={16}
+                      color={hasUnlockedSupport ? M2Colors.focusText : M2Colors.textMuted}
+                    />
                     <AppText
                       size="xs"
-                      weight={currentTextIndex === i ? 'extrabold' : 'semibold'}
-                      color={currentTextIndex === i ? '#FFFFFF' : ThemeColors.textSecondary}
+                      weight="extrabold"
+                      color={hasUnlockedSupport ? M2Colors.focusText : M2Colors.textMuted}
                     >
-                      {i + 1}
+                      උදව්
                     </AppText>
                   </TouchableOpacity>
-                ))}
-                <AppText size="xs" color={ThemeColors.textMuted} style={{ marginLeft: 8 }}>
-                  වාක්‍යය තෝරන්න
+                );
+              })()}
+            </View>
+          </View>
+
+          {/* Single Adaptive Reading Area — replaces sentence in-place when support activates */}
+          <Animated.View
+            style={{
+              opacity: modeAnim,
+              transform: [
+                {
+                  translateY: modeAnim.interpolate({
+                    inputRange: [0.35, 1],
+                    outputRange: [6, 0],
+                  }),
+                },
+              ],
+            }}
+          >
+            {currentSupportLevel > 0 && applicableSupportLevels.includes(currentSupportLevel as any) && (
+              <View style={styles.activeModeHeader}>
+                <Ionicons
+                  name={M2StepMeta[currentSupportLevel].icon}
+                  size={15}
+                  color={M2Colors.primary}
+                />
+                <AppText size="xs" weight="extrabold" color={M2Colors.primary}>
+                  {currentSupportLevel === 1 && isSingleWord
+                    ? 'අකුරෙන් අකුර බලමු'
+                    : M2StepMeta[currentSupportLevel].label}
                 </AppText>
               </View>
             )}
-          </View>
-
-          {/* Main Sentence Display Box */}
-          <View style={styles.sentenceDisplay}>
-            <AppText
-              size="xxl"
-              weight="extrabold"
-              color={ThemeColors.textPrimary}
-              style={styles.sentenceText}
-            >
-              {expectedReadingText}
-            </AppText>
-          </View>
+            {renderAdaptiveReadingContent()}
+          </Animated.View>
         </View>
 
-        {/* Top Active Support Detail Area on Reading Screen */}
-        {session.sessionStatus !== 'done' && session.sessionStatus !== 'partial_error' && renderActiveSupport(false)}
+        {/* ── Always-Visible Primary Reading Action (Independent of Support Gating) ── */}
+        <View style={styles.primaryActionWrap}>
+          {session.sessionStatus === 'recording' || session.isRecording ? (
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, styles.primaryActionBtnRecording]}
+              onPress={handlePrimaryMicPress}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="නවත්වන්න"
+            >
+              <Ionicons name="stop-circle-outline" size={22} color="#FFFFFF" />
+              <AppText size="md" weight="extrabold" color="#FFFFFF">
+                නවත්වන්න
+              </AppText>
+            </TouchableOpacity>
+          ) : session.sessionStatus === 'processing' || session.isProcessing ? (
+            <View
+              style={[styles.primaryActionBtn, styles.primaryActionBtnProcessing]}
+              accessibilityRole="progressbar"
+              accessibilityLabel={session.loadingMessage || 'විශ්ලේෂණය කරමින්...'}
+            >
+              <ActivityIndicator size="small" color={M2Colors.primary} />
+              <AppText size="sm" weight="extrabold" color={M2Colors.primary}>
+                {session.loadingMessage || 'විශ්ලේෂණය කරමින්...'}
+              </AppText>
+            </View>
+          ) : session.sessionStatus === 'error' ? (
+            <TouchableOpacity
+              style={[styles.primaryActionBtn, styles.primaryActionBtnRetry]}
+              onPress={() => session.retryStep('readingAnalysis')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="නැවත උත්සාහ කරමු"
+            >
+              <Ionicons name="refresh-outline" size={20} color="#FFFFFF" />
+              <AppText size="md" weight="extrabold" color="#FFFFFF">
+                නැවත උත්සාහ කරමු
+              </AppText>
+            </TouchableOpacity>
+          ) : session.sessionStatus === 'done' || session.sessionStatus === 'partial_error' ? (
+            <TouchableOpacity
+              style={styles.primaryActionBtn}
+              onPress={handleReset}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={analysisResult ? 'නැවත කියවමු' : 'නැවත උත්සාහ කරමු'}
+            >
+              <Ionicons
+                name={analysisResult ? 'mic-outline' : 'refresh-outline'}
+                size={20}
+                color="#FFFFFF"
+              />
+              <AppText size="md" weight="extrabold" color="#FFFFFF">
+                {analysisResult ? 'නැවත කියවමු' : 'නැවත උත්සාහ කරමු'}
+              </AppText>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.primaryActionBtn}
+              onPress={handlePrimaryMicPress}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="කියවීම අරඹමු"
+            >
+              <Ionicons name="mic-outline" size={22} color="#FFFFFF" />
+              <AppText size="md" weight="extrabold" color="#FFFFFF">
+                කියවීම අරඹමු
+              </AppText>
+            </TouchableOpacity>
+          )}
+        </View>
 
         {/* ── Offline Alert Banner ─────────────────────────────────────────── */}
         {session.isOffline && (
@@ -1495,71 +1467,8 @@ export default function SpeechSessionScreen() {
           />
         )}
 
-        {/* ── Speech Recording Section ────────────────────────────────────────── */}
-        {(session.sessionStatus === 'idle' || session.sessionStatus === 'recording') && (
-          <View style={[styles.recordSection, ThemeShadow.sm]}>
-            <View style={styles.sectionHeaderLine}>
-              <AppText size="sm">🎙️</AppText>
-              <AppText size="md" weight="extrabold" color={ThemeColors.textPrimary} style={{ marginLeft: 6 }}>
-                ශබ්ද නගා කියවන්න
-              </AppText>
-            </View>
-
-            <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={styles.readingPrompt}>
-              ඉහත වාක්‍යය පැහැදිලිව කියවන්න. AI මගින් ඔබේ උච්චාරණය, වේගය සහ චතුරතාව ක්ෂණිකව විශ්ලේෂණය කරයි.
-            </AppText>
-
-            {/* Center Mic Button with Live Recording State */}
-            <View style={styles.micButtonContainer}>
-              <TouchableOpacity
-                style={[
-                  styles.circleMicButton,
-                  session.isRecording && styles.circleMicButtonRecording,
-                ]}
-                onPress={async () => {
-                  interactionTracker.recordTap();
-                  if (session.isRecording) {
-                    session.stopRecording();
-                  } else {
-                    stopActiveSpeech();
-                    setLockedExpectedText(candidateExpectedText);
-                    try {
-                      const started = await session.startRecording();
-                      if (!started) {
-                        setLockedExpectedText(null);
-                      }
-                    } catch {
-                      setLockedExpectedText(null);
-                    }
-                  }
-                }}
-                activeOpacity={0.85}
-              >
-                <AppText size="display" style={{ fontSize: 38 }}>
-                  {session.isRecording ? '⏹️' : '🎙️'}
-                </AppText>
-              </TouchableOpacity>
-              <AppText
-                size="sm"
-                weight="extrabold"
-                color={session.isRecording ? '#DC2626' : ThemeColors.primary}
-                style={{ marginTop: 12 }}
-              >
-                {session.isRecording
-                  ? 'පටිගත වෙමින් පවතී... නැවැත්වීමට ඔබන්න'
-                  : 'පටිගත කිරීම ආරම්භ කිරීමට ස්පර්ශ කරන්න'}
-              </AppText>
-              <AppText size="xs" color={ThemeColors.textMuted} style={{ marginTop: 4 }}>
-                {session.isRecording
-                  ? '(කියවා අවසන් වූ පසු ස්පර්ශ කරන්න)'
-                  : '(ශබ්ද නගා කියවා AI විශ්ලේෂණය ලබාගන්න)'}
-              </AppText>
-            </View>
-          </View>
-        )}
-
         {/* ── Progressive Loading State (feat/shared-states LoadingView) ───── */}
-        {session.isProcessing && (
+        {(session.isProcessing || session.sessionStatus === 'processing') && (
           <View style={[styles.analyzingCard, ThemeShadow.sm]}>
             <LoadingView
               variant="card"
@@ -1569,14 +1478,15 @@ export default function SpeechSessionScreen() {
           </View>
         )}
 
-        {/* ── Error State (feat/shared-states ErrorView) ────────────────────── */}
-        {session.sessionStatus === 'error' && (
+        {/* ── Error / Recovery State (prevents dead ends) ───────────────────── */}
+        {(session.sessionStatus === 'error' ||
+          ((session.sessionStatus === 'done' || session.sessionStatus === 'partial_error') && !analysisResult)) && (
           <View style={[styles.analyzingCard, ThemeShadow.sm]}>
             <ErrorView
               title={t('state.error.title')}
               message={t('session.error.readingAnalysis')}
               onRetry={() => session.retryStep('readingAnalysis')}
-              retryLabel={t('state.error.retry')}
+              retryLabel="නැවත උත්සාහ කරමු"
               secondaryLabel={t('common.back')}
               onSecondaryAction={handleReset}
             />
@@ -1592,149 +1502,15 @@ export default function SpeechSessionScreen() {
               { opacity: resultAnim, transform: [{ scale: resultAnim }] },
             ]}
           >
-            {/* Top Dedicated Support Detail Area for Active Support */}
-            {renderActiveSupport(true)}
-
-            {/* ── Progressive Reading Support Ladder (Research Component: M2) ── */}
-            <View style={[styles.ladderContainer, ThemeShadow.sm, { marginBottom: ThemeSpacing.sm }]}>
-              <View style={styles.ladderHeader}>
-                <AppText size="xs">📊</AppText>
-                <AppText size="sm" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6 }}>
-                  කියවීමේ සහාය ශ්‍රේණිය — Reading Support Ladder
-                </AppText>
-              </View>
-              <AppText size="xs" color={ThemeColors.textSecondary} style={{ paddingHorizontal: 12, paddingTop: 8 }}>
-                ඔබට අවශ්‍ය සහාය මට්ටම අනුව පියවරෙන් පියවර චතුරතාව වැඩිදියුණු කරගන්න:
-              </AppText>
-
-              <View style={styles.ladderGrid}>
-                {/* Level 0: Independent Attempt State */}
-                <TouchableOpacity
-                  onPress={() => setCurrentSupportLevel(0)}
-                  activeOpacity={0.8}
-                  style={[
-                    styles.ladderCard,
-                    currentSupportLevel === 0
-                      ? styles.ladderCardCurrent
-                      : styles.ladderCardCompleted,
-                  ]}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: ThemeSpacing.sm }}>
-                    <View
-                      style={[
-                        styles.ladderCardIcon,
-                        currentSupportLevel > 0 && { backgroundColor: '#ECFDF5' },
-                      ]}
-                    >
-                      <AppText size="md">{currentSupportLevel > 0 ? '✓' : '🎯'}</AppText>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <AppText
-                        size="xs"
-                        weight="extrabold"
-                        color={currentSupportLevel === 0 ? ThemeColors.primary : '#047857'}
-                      >
-                        ස්වාධීන උත්සාහය (Independent Attempt)
-                      </AppText>
-                      <AppText size="xs" color={ThemeColors.textMuted}>
-                        {currentSupportLevel > 0
-                          ? 'පළමු ස්වාධීන කියවීමේ උත්සාහය අවසන් විය'
-                          : 'සහායකින් තොරව කියවීමේ ආරම්භක උත්සාහය'}
-                      </AppText>
-                    </View>
-                    <View
-                      style={[
-                        styles.ladderStatusBadge,
-                        currentSupportLevel === 0
-                          ? styles.ladderStatusBadgeActive
-                          : styles.ladderStatusBadgeDone,
-                      ]}
-                    >
-                      <AppText
-                        size="xs"
-                        weight="bold"
-                        color={currentSupportLevel === 0 ? ThemeColors.primary : '#047857'}
-                      >
-                        {currentSupportLevel === 0 ? '→ ක්‍රියාකාරී' : '✓ සම්පූර්ණයි'}
-                      </AppText>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-
-                {/* Levels 1 to 4: Progressive Support Options */}
-                {SUPPORT_LADDER_ITEMS.map((opt) => {
-                  const status = getLadderItemStatus(opt.level);
-                  if (status === 'skipped') return null;
-
-                  const isCurrent = status === 'current';
-                  const isCompleted = status === 'completed';
-                  const isLocked = status === 'locked';
-
-                  const itemLabel = opt.key === 'audio' ? t('support.ladder.audio.label') : opt.label;
-                  const itemSublabel = opt.key === 'audio' ? t('support.ladder.audio.sublabel') : opt.sublabel;
-
-                  return (
-                    <TouchableOpacity
-                      key={opt.key}
-                      disabled={isLocked}
-                      onPress={() => {
-                        if (!isLocked) {
-                          setCurrentSupportLevel(opt.level);
-                        }
-                      }}
-                      activeOpacity={isLocked ? 1 : 0.8}
-                      style={[
-                        styles.ladderCard,
-                        {
-                          backgroundColor: isLocked ? '#F8FAFC' : opt.bg,
-                          borderColor: isCurrent ? opt.color : isCompleted ? '#BCE6CB' : '#E2E8F0',
-                        },
-                        isCurrent && styles.ladderCardActiveBorder,
-                      ]}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: ThemeSpacing.sm }}>
-                        <View
-                          style={[
-                            styles.ladderCardIcon,
-                            isLocked && { opacity: 0.5, backgroundColor: '#EDF2F7' },
-                            isCompleted && { backgroundColor: '#ECFDF5' },
-                          ]}
-                        >
-                          <AppText size="md">{isCompleted ? '✓' : isLocked ? '🔒' : opt.icon}</AppText>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <AppText
-                            size="xs"
-                            weight="extrabold"
-                            color={isLocked ? ThemeColors.textMuted : opt.color}
-                          >
-                            පියවර {opt.level}: {itemLabel}
-                          </AppText>
-                          <AppText size="xs" color={ThemeColors.textMuted}>
-                            {itemSublabel}
-                          </AppText>
-                        </View>
-                        <View
-                          style={[
-                            styles.ladderStatusBadge,
-                            isCurrent && styles.ladderStatusBadgeActive,
-                            isCompleted && styles.ladderStatusBadgeDone,
-                            isLocked && styles.ladderStatusBadgeLocked,
-                          ]}
-                        >
-                          <AppText
-                            size="xs"
-                            weight="bold"
-                            color={isCurrent ? opt.color : isCompleted ? '#047857' : ThemeColors.textMuted}
-                          >
-                            {isCurrent ? '→ ක්‍රියාකාරී' : isCompleted ? '✓ සම්පූර්ණයි' : '🔒 අගුළුලා ඇත'}
-                          </AppText>
-                        </View>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+            {/* ── Compact Progressive Reading Support Path (M2) ───────────── */}
+            <View style={{ marginBottom: ThemeSpacing.sm }}>
+              <SupportPath
+                currentSupportLevel={currentSupportLevel}
+                applicableLevels={applicableSupportLevels}
+                isWord={isSingleWord}
+                getItemStatus={getLadderItemStatus}
+                onSelectLevel={activateSupportLevel}
+              />
             </View>
 
             {/* Accuracy Header */}
@@ -2237,74 +2013,132 @@ const styles = StyleSheet.create({
     paddingBottom: ThemeSpacing.xxxl,
   },
   sentenceCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    backgroundColor: M2Colors.surface,
+    borderRadius: 24,
     padding: ThemeSpacing.md,
     borderWidth: 1,
-    borderColor: ThemeColors.borderLight,
+    borderColor: M2Colors.borderSubtle,
   },
   textSelectorRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: ThemeSpacing.sm,
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
   },
   textPill: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#E2E8F0',
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: M2Colors.surfaceMuted,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
+    marginRight: 4,
   },
   textPillActive: {
-    backgroundColor: ThemeColors.primary,
+    backgroundColor: M2Colors.primary,
   },
   targetLabelBadge: {
-    backgroundColor: '#EAF7EE',
+    backgroundColor: M2Colors.primarySoft,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: ThemeRadius.full,
     borderWidth: 1,
-    borderColor: '#BCE6CB',
+    borderColor: M2Colors.primaryBorder,
     marginRight: 8,
   },
+  difficultyBlock: {
+    alignItems: 'flex-start',
+    gap: 3,
+  },
+  difficultyLabel: {
+    fontSize: 11,
+    paddingHorizontal: 2,
+  },
   difficultyBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: ThemeRadius.full,
     borderWidth: 1,
   },
   difficultyBadgeEasy: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#A7F3D0',
+    backgroundColor: M2Colors.primarySoft,
+    borderColor: M2Colors.primaryBorder,
   },
   difficultyBadgeMedium: {
-    backgroundColor: '#FEF3C7',
-    borderColor: '#FDE68A',
+    backgroundColor: M2Colors.mediumSoft,
+    borderColor: M2Colors.mediumBorder,
   },
   difficultyBadgeHard: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#FECACA',
+    backgroundColor: M2Colors.challengeSoft,
+    borderColor: M2Colors.challengeBorder,
   },
   needHelpBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    backgroundColor: '#EFF6FF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 40,
+    backgroundColor: M2Colors.focusSoft,
     borderRadius: ThemeRadius.full,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
-    marginLeft: 'auto',
+    borderColor: M2Colors.focusBorder,
+  },
+  needHelpBtnLocked: {
+    backgroundColor: M2Colors.surfaceLocked,
+    borderColor: M2Colors.border,
+    opacity: 0.72,
   },
   sentenceDisplay: {
-    backgroundColor: ThemeColors.backgroundMuted,
-    padding: ThemeSpacing.md,
-    borderRadius: ThemeRadius.md,
-    marginBottom: ThemeSpacing.sm,
-    minHeight: 88,
+    backgroundColor: M2Colors.primarySoft,
+    paddingHorizontal: 18,
+    paddingVertical: 22,
+    borderRadius: 18,
+    minHeight: 112,
     justifyContent: 'center',
-    borderWidth: 1.5,
-    borderColor: 'transparent',
+    alignItems: 'center',
+  },
+  activeModeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  primaryActionWrap: {
+    marginTop: -4,
+  },
+  primaryActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    backgroundColor: M2Colors.primary,
+    borderRadius: 18,
+    minHeight: 54,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: 3,
+    borderBottomColor: M2Colors.primaryDark,
+  },
+  primaryActionBtnRecording: {
+    backgroundColor: '#C93B3B',
+    borderBottomColor: '#9E2B2B',
+  },
+  primaryActionBtnProcessing: {
+    backgroundColor: M2Colors.primarySoft,
+    borderWidth: 1,
+    borderColor: M2Colors.primaryBorder,
+    borderBottomWidth: 1,
+    borderBottomColor: M2Colors.primaryBorder,
+  },
+  primaryActionBtnRetry: {
+    backgroundColor: M2Colors.audio,
+    borderBottomColor: M2Colors.audioDark,
   },
   sentenceDisplayHighlighted: {
     backgroundColor: '#FEF9C3',
@@ -2372,7 +2206,8 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
   },
   sentenceText: {
-    lineHeight: 38,
+    lineHeight: 44,
+    letterSpacing: 0.4,
   },
   sentenceTextHighlighted: {
     color: '#78350F',
