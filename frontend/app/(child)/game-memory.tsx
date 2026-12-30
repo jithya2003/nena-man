@@ -1,237 +1,252 @@
 /**
  * nena-man · frontend/app/(child)/game-memory.tsx
- * Module 4: Memory Matching Calming Game (Pushpakumara · IT23177246)
- *
- * Fully interactive 4x3 memory matching mini-game with card shuffle, flip logic,
- * move counter, timer, match detection, and completion reward celebration.
+ * Module 4 · Game 6: මතක තරගය (Memory Match)
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
-  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import {
-  ThemeColors,
-  ThemeSpacing,
-  ThemeRadius,
-  ThemeShadow,
-} from '@/constants/theme';
 import AppText from '@/components/AppText';
-import RewardsModal from '@/components/RewardsModal';
+import PipGameShell from '@/components/pip/PipGameShell';
+import { ThemeShadow } from '@/constants/theme';
+import { useDyslexiaTheme } from '@/context/ThemeContext';
+import { PIP_GAMES_BY_ID, type PipEmotion } from '@/services/pipInterventionEngine';
+import { playGentleSound } from '@/services/pipAudio';
 
 interface MemoryCard {
   id: number;
   pairId: number;
   emoji: string;
+  label: string;
+  bg: string;
   isFlipped: boolean;
   isMatched: boolean;
 }
 
-const INITIAL_PAIRS = ['🍎', '⭐', '🐟', '🌸', '🚗', '🎈'];
+const MEMORY_SYMBOLS = [
+  { emoji: '🍎', label: 'ඇපල්', bg: '#FEE2E2' },
+  { emoji: '🐘', label: 'අලියා', bg: '#DBEAFE' },
+  { emoji: '🌸', label: 'මල', bg: '#FCE7F3' },
+  { emoji: '⭐', label: 'තරුව', bg: '#FEF3C7' },
+  { emoji: '🦋', label: 'සමනලයා', bg: '#E0E7FF' },
+  { emoji: '🍌', label: 'කෙසෙල්', bg: '#FEF9C3' },
+];
 
-function createShuffledCards(): MemoryCard[] {
-  const cardList: MemoryCard[] = [];
+type DifficultyLevel = 2 | 3 | 4;
+
+const DIFFICULTY_OPTIONS: Array<{ pairs: DifficultyLevel; label: string }> = [
+  { pairs: 2, label: 'පහසු (2)' },
+  { pairs: 3, label: 'මධ්‍යම (3)' },
+  { pairs: 4, label: 'අභියෝග (4)' },
+];
+
+function createDeck(pairCount: DifficultyLevel): MemoryCard[] {
+  const chosen = MEMORY_SYMBOLS.slice(0, pairCount);
+  const deck: MemoryCard[] = [];
   let id = 1;
-  INITIAL_PAIRS.forEach((emoji, pairId) => {
-    cardList.push({ id: id++, pairId, emoji, isFlipped: false, isMatched: false });
-    cardList.push({ id: id++, pairId, emoji, isFlipped: false, isMatched: false });
+
+  chosen.forEach((item, pairId) => {
+    deck.push({
+      id: id++,
+      pairId,
+      emoji: item.emoji,
+      label: item.label,
+      bg: item.bg,
+      isFlipped: false,
+      isMatched: false,
+    });
+    deck.push({
+      id: id++,
+      pairId,
+      emoji: item.emoji,
+      label: item.label,
+      bg: item.bg,
+      isFlipped: false,
+      isMatched: false,
+    });
   });
 
-  // Fisher-Yates Shuffle
-  for (let i = cardList.length - 1; i > 0; i--) {
+  for (let i = deck.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    const temp = cardList[i];
-    cardList[i] = cardList[j];
-    cardList[j] = temp;
+    [deck[i], deck[j]] = [deck[j], deck[i]];
   }
-  return cardList;
+  return deck;
 }
 
-export default function MemoryMatchingGame() {
-  const router = useRouter();
-
-  const [cards, setCards] = useState<MemoryCard[]>(() => createShuffledCards());
-  const [moves, setMoves] = useState(0);
-  const [matchedPairs, setMatchedPairs] = useState(0);
-  const [seconds, setSeconds] = useState(0);
+export default function MemoryMatchScreen() {
+  const { soundFeedback } = useDyslexiaTheme();
+  const [soundEnabled, setSoundEnabled] = useState(soundFeedback);
+  const [pairCount, setPairCount] = useState<DifficultyLevel>(3);
+  const [cards, setCards] = useState<MemoryCard[]>(() => createDeck(3));
   const [flippedIndices, setFlippedIndices] = useState<number[]>([]);
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [showRewards, setShowRewards] = useState(false);
+  const [matchedPairs, setMatchedPairs] = useState(0);
+  const [isChecking, setIsChecking] = useState(false);
+  const [pipMood, setPipMood] = useState<PipEmotion>('happy');
+  const [pipSpeech, setPipSpeech] = useState('ගැළපෙන යුගල සොයමු!');
+  const [reactionKey, setReactionKey] = useState(0);
 
-  // Timer: active while playing
-  useEffect(() => {
-    if (isCompleted) return;
-    const timer = setInterval(() => {
-      setSeconds((s) => s + 1);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isCompleted]);
+  const isCompleted = matchedPairs === pairCount;
 
-  const formatTimer = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
-    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  };
-
-  const handleResetGame = useCallback(() => {
-    setCards(createShuffledCards());
-    setMoves(0);
-    setMatchedPairs(0);
-    setSeconds(0);
-    setFlippedIndices([]);
-    setIsCompleted(false);
-  }, []);
+  const resetWithPairs = useCallback(
+    (newPairs: DifficultyLevel) => {
+      playGentleSound('chime', soundEnabled);
+      setPairCount(newPairs);
+      setCards(createDeck(newPairs));
+      setFlippedIndices([]);
+      setMatchedPairs(0);
+      setIsChecking(false);
+      setPipMood('happy');
+      setPipSpeech('ගැළපෙන යුගල සොයමු!');
+      setReactionKey((k) => k + 1);
+    },
+    [soundEnabled]
+  );
 
   const handleCardPress = (index: number) => {
-    const card = cards[index];
-    if (card.isFlipped || card.isMatched || flippedIndices.length >= 2) return;
+    if (isChecking || isCompleted) return;
+    const target = cards[index];
+    if (target.isFlipped || target.isMatched) return;
 
-    // Flip card
-    const newCards = [...cards];
-    newCards[index] = { ...card, isFlipped: true };
-    setCards(newCards);
+    playGentleSound('pop', soundEnabled);
+    const updated = cards.map((c, idx) =>
+      idx === index ? { ...c, isFlipped: true } : c
+    );
+    setCards(updated);
 
-    const newFlipped = [...flippedIndices, index];
-    setFlippedIndices(newFlipped);
+    const nextFlipped = [...flippedIndices, index];
+    setFlippedIndices(nextFlipped);
 
-    if (newFlipped.length === 2) {
-      setMoves((m) => m + 1);
-      const [firstIdx, secondIdx] = newFlipped;
+    if (nextFlipped.length === 2) {
+      setIsChecking(true);
+      const [firstIdx, secondIdx] = nextFlipped;
+      const firstCard = updated[firstIdx];
+      const secondCard = updated[secondIdx];
 
-      if (newCards[firstIdx].pairId === newCards[secondIdx].pairId) {
-        // MATCHED!
+      if (firstCard.pairId === secondCard.pairId) {
         setTimeout(() => {
-          setCards((prev) => {
-            const matchedCards = [...prev];
-            matchedCards[firstIdx] = { ...matchedCards[firstIdx], isMatched: true };
-            matchedCards[secondIdx] = { ...matchedCards[secondIdx], isMatched: true };
-            return matchedCards;
-          });
-          setMatchedPairs((p) => {
-            const nextCount = p + 1;
-            if (nextCount === INITIAL_PAIRS.length) {
-              setIsCompleted(true);
-            }
-            return nextCount;
-          });
+          const nextMatches = matchedPairs + 1;
+          setCards((prev) =>
+            prev.map((c, idx) =>
+              idx === firstIdx || idx === secondIdx ? { ...c, isMatched: true } : c
+            )
+          );
+          setMatchedPairs(nextMatches);
           setFlippedIndices([]);
-        }, 350);
+          setIsChecking(false);
+          setReactionKey((k) => k + 1);
+
+          if (nextMatches >= pairCount) {
+            playGentleSound('success', soundEnabled);
+            setPipMood('celebrating');
+            setPipSpeech('විශිෂ්ටයි! ඔක්කොම හරි!');
+          } else {
+            playGentleSound('star', soundEnabled);
+            setPipMood('excited');
+            const msg = `නියමයි! ${firstCard.label} යුගල!`;
+            setPipSpeech(msg);
+          }
+        }, 380);
       } else {
-        // NOT MATCHED - flip back after brief reveal
+        playGentleSound('chime', soundEnabled);
+        setPipMood('encouraging');
+        setPipSpeech('කමක් නෑ! එකට බලමු.');
+        setReactionKey((k) => k + 1);
+
         setTimeout(() => {
-          setCards((prev) => {
-            const resetCards = [...prev];
-            resetCards[firstIdx] = { ...resetCards[firstIdx], isFlipped: false };
-            resetCards[secondIdx] = { ...resetCards[secondIdx], isFlipped: false };
-            return resetCards;
-          });
+          setCards((prev) =>
+            prev.map((c, idx) =>
+              idx === firstIdx || idx === secondIdx ? { ...c, isFlipped: false } : c
+            )
+          );
           setFlippedIndices([]);
-        }, 750);
+          setIsChecking(false);
+        }, 900);
       }
     }
   };
 
+  const columns = pairCount === 2 ? 2 : pairCount === 3 ? 3 : 4;
+
   return (
-    <SafeAreaView style={styles.container}>
-      {/* ── Top Header ──────────────────────────────────────────────────────── */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.navIconBtn}
-          activeOpacity={0.7}
-        >
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M 20 11 L 7.83 11 L 13.42 5.41 L 12 4 L 4 12 L 12 20 L 13.41 18.59 L 7.83 13 L 20 13 Z"
-              fill={ThemeColors.primary}
-            />
-          </Svg>
-        </TouchableOpacity>
-
-        <View style={styles.titleRow}>
-          <AppText size="md">🧠</AppText>
-          <AppText size="md" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6 }}>
-            මතක ක්‍රීඩාව
-          </AppText>
-        </View>
-
-        <TouchableOpacity
-          onPress={handleResetGame}
-          style={styles.navIconBtn}
-          activeOpacity={0.7}
-        >
-          <AppText size="sm">🔄</AppText>
-        </TouchableOpacity>
+    <PipGameShell
+      title="මතක තරගය"
+      accentColor="#D97706"
+      borderBottomColor="#B45309"
+      backgroundColor="#FFFBEB"
+      pipExpression={pipMood}
+      pipMessage={pipSpeech}
+      pipReactionKey={reactionKey}
+      progressLabel={`🃏 ${matchedPairs} / ${pairCount}`}
+      soundEnabled={soundEnabled}
+      sessionDurationSec={PIP_GAMES_BY_ID.memory.recommendedDurationSec}
+      durationLabelSi={PIP_GAMES_BY_ID.memory.durationLabelSi}
+      onToggleSound={() => setSoundEnabled((s) => !s)}
+      onReset={() => resetWithPairs(pairCount)}
+      readyButtonLabel="මම සූදානම් ✨"
+    >
+      <View style={styles.diffRow}>
+        {DIFFICULTY_OPTIONS.map((opt) => {
+          const active = opt.pairs === pairCount;
+          return (
+            <TouchableOpacity
+              key={opt.pairs}
+              style={[styles.diffPill, active && styles.diffPillActive]}
+              onPress={() => resetWithPairs(opt.pairs)}
+              activeOpacity={0.8}
+            >
+              <AppText
+                size="xs"
+                weight="extrabold"
+                color={active ? '#FFFFFF' : '#92400E'}
+              >
+                {opt.label}
+              </AppText>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scroll}
-      >
-        {/* Subtitle */}
-        <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={styles.instructionText}>
-          එකම රූප දෙක සොයා කාඩ්පත් ගළපන්න!
-        </AppText>
-
-        {/* Stats Pill Row */}
-        <View style={styles.statsPillRow}>
-          <View style={styles.statPillItem}>
-            <AppText size="xs">⏱️</AppText>
-            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={{ marginLeft: 4 }}>
-              {formatTimer(seconds)}
-            </AppText>
-          </View>
-
-          <View style={styles.statPillItem}>
-            <AppText size="xs">🔲</AppText>
-            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={{ marginLeft: 4 }}>
-              පියවර: {moves}
-            </AppText>
-          </View>
-
-          <View style={styles.statPillItem}>
-            <AppText size="xs">🏆</AppText>
-            <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={{ marginLeft: 4 }}>
-              {matchedPairs} / {INITIAL_PAIRS.length}
-            </AppText>
-          </View>
-        </View>
-
-        {/* 4x3 Card Grid */}
-        <View style={styles.gridContainer}>
+      <View style={[styles.boardCard, ThemeShadow.sm]}>
+        <View style={styles.grid}>
           {cards.map((card, idx) => {
-            const isRevealed = card.isFlipped || card.isMatched;
+            const revealed = card.isFlipped || card.isMatched;
+            const widthPercent = columns === 2 ? '46%' : columns === 3 ? '30.5%' : '22.5%';
 
             return (
               <TouchableOpacity
                 key={card.id}
+                onPress={() => handleCardPress(idx)}
+                disabled={revealed || isChecking}
+                activeOpacity={0.85}
                 style={[
-                  styles.cardBox,
-                  isRevealed ? styles.cardRevealed : styles.cardCovered,
-                  card.isMatched && styles.cardMatched,
+                  styles.memoryCard,
+                  { width: widthPercent as any },
+                  revealed
+                    ? {
+                        backgroundColor: card.bg,
+                        borderColor: card.isMatched ? '#10B981' : '#F59E0B',
+                      }
+                    : styles.cardBack,
                   ThemeShadow.sm,
                 ]}
-                onPress={() => handleCardPress(idx)}
-                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={revealed ? card.label : 'කාඩ්පත'}
               >
-                {isRevealed ? (
-                  <AppText size="display" style={{ fontSize: 34 }}>
-                    {card.emoji}
-                  </AppText>
+                {revealed ? (
+                  <>
+                    <AppText size="display" style={{ fontSize: 36 }}>
+                      {card.emoji}
+                    </AppText>
+                    <AppText size="xs" weight="extrabold" color="#334155">
+                      {card.label}
+                    </AppText>
+                  </>
                 ) : (
-                  <View style={styles.cardCoverContent}>
-                    <View style={styles.coverInnerSquare}>
-                      <AppText size="xs" color="#34D399" weight="bold">
-                        නැණ
-                      </AppText>
-                    </View>
+                  <View style={styles.cardStarBadge}>
+                    <AppText size="xl">⭐</AppText>
                   </View>
                 )}
               </TouchableOpacity>
@@ -239,214 +254,125 @@ export default function MemoryMatchingGame() {
           })}
         </View>
 
-        {/* Encouraging Banner */}
-        <View style={styles.goodEffortBanner}>
-          <AppText size="xs" weight="bold" color={ThemeColors.accent}>
-            {matchedPairs === INITIAL_PAIRS.length
-              ? 'විශිෂ්ටයි! සියලුම රූප සාර්ථකව ගැළපුවා! 🎉'
-              : matchedPairs > 0
-              ? 'නියමයි! දිගටම ගළපන්න! 🌟'
-              : 'කාඩ්පතක් ස්පර්ශ කර ආරම්භ කරන්න 🌱'}
-          </AppText>
-        </View>
-
-        {/* Completion Card */}
         {isCompleted && (
-          <View style={[styles.completedCard, ThemeShadow.md]}>
-            <AppText size="display">🏆</AppText>
-            <AppText size="lg" weight="extrabold" color={ThemeColors.primary} style={{ marginTop: 4 }}>
-              සුබ පැතුම්! මතක ක්‍රීඩාව ජයගත්තා!
+          <View style={styles.completeBox}>
+            <AppText size="md" weight="extrabold" color="#047857" align="center">
+              🎉 විශිෂ්ටයි!
             </AppText>
-            <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={{ marginTop: 4 }}>
-              කාලය: {formatTimer(seconds)} · පියවර: {moves}
-            </AppText>
-            <View style={styles.completedButtonsRow}>
-              <TouchableOpacity
-                style={styles.completedActionBtn}
-                onPress={() => setShowRewards(true)}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="bold" color="#FFFFFF">
-                  🏆 ජයග්‍රහණ බලන්න
-                </AppText>
-              </TouchableOpacity>
+            <View style={styles.completeActions}>
               <TouchableOpacity
                 style={styles.playAgainBtn}
-                onPress={handleResetGame}
+                onPress={() => resetWithPairs(pairCount)}
                 activeOpacity={0.85}
               >
-                <AppText size="xs" weight="bold" color="#FFFFFF">
-                  🔄 නැවත සෙල්ලම් කරමු
+                <AppText size="xs" weight="extrabold" color="#FFFFFF">
+                  🔄 නැවතත්
                 </AppText>
               </TouchableOpacity>
+              {pairCount < 4 && (
+                <TouchableOpacity
+                  style={styles.nextLevelBtn}
+                  onPress={() => resetWithPairs((pairCount + 1) as DifficultyLevel)}
+                  activeOpacity={0.85}
+                >
+                  <AppText size="xs" weight="extrabold" color="#92400E">
+                    ✨ ඊළඟ මට්ටම
+                  </AppText>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         )}
-
-        {/* Finish / Return Button */}
-        <TouchableOpacity
-          style={styles.finishBtn}
-          onPress={() => router.push('/(child)/cooldown')}
-          activeOpacity={0.85}
-        >
-          <AppText size="sm" weight="bold" color="#FFFFFF">
-            🏁 විවේක පිටුවට ආපසු යමු
-          </AppText>
-        </TouchableOpacity>
-
-        <View style={{ height: ThemeSpacing.lg }} />
-      </ScrollView>
-
-      {/* Rewards & Badges Modal */}
-      <RewardsModal
-        visible={showRewards}
-        onClose={() => setShowRewards(false)}
-      />
-    </SafeAreaView>
+      </View>
+    </PipGameShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: ThemeColors.background,
-    ...(Platform.OS === 'web' ? { minHeight: '100vh' as any, height: '100vh' as any } : {}),
-  },
-  topBar: {
+  diffRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.xs + 2,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: ThemeColors.borderLight,
-  },
-  navIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
     justifyContent: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  diffPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1.5,
+    borderColor: '#FDE68A',
   },
-  scroll: {
-    paddingHorizontal: ThemeSpacing.md,
-    paddingTop: ThemeSpacing.sm,
-    paddingBottom: ThemeSpacing.xl,
-    alignItems: 'center',
+  diffPillActive: {
+    backgroundColor: '#D97706',
+    borderColor: '#B45309',
   },
-  instructionText: {
-    marginVertical: ThemeSpacing.xs,
-  },
-  statsPillRow: {
-    flexDirection: 'row',
-    backgroundColor: '#EFF6FF',
-    borderRadius: ThemeRadius.full,
-    paddingVertical: 6,
-    paddingHorizontal: ThemeSpacing.md,
-    marginVertical: ThemeSpacing.sm,
+  boardCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 28,
+    borderWidth: 2,
+    borderColor: '#FDE68A',
+    padding: 16,
     gap: 16,
-    borderWidth: 1,
-    borderColor: '#DBEAFE',
   },
-  statPillItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  gridContainer: {
+  grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    maxWidth: 340,
     gap: 10,
-    marginVertical: ThemeSpacing.sm,
   },
-  cardBox: {
-    width: 90,
-    height: 96,
-    borderRadius: 18,
+  memoryCard: {
+    aspectRatio: 0.9,
+    minHeight: 96,
+    borderRadius: 20,
+    borderWidth: 2.5,
+    borderBottomWidth: 4,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  cardCovered: {
-    backgroundColor: '#059669',
-    borderWidth: 2,
-    borderColor: '#10B981',
-  },
-  cardRevealed: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#10B981',
-  },
-  cardMatched: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#34D399',
-  },
-  cardCoverContent: {
-    width: '100%',
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
     padding: 6,
   },
-  coverInnerSquare: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 12,
-    backgroundColor: '#047857',
+  cardBack: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#F59E0B',
+  },
+  cardStarBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  goodEffortBanner: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: 6,
-    borderRadius: ThemeRadius.full,
-    marginVertical: ThemeSpacing.xs,
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-  },
-  completedCard: {
-    width: '100%',
-    maxWidth: 340,
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.lg,
-    padding: ThemeSpacing.md,
-    alignItems: 'center',
-    marginVertical: ThemeSpacing.sm,
-    borderWidth: 2,
+  completeBox: {
+    backgroundColor: '#ECFDF5',
+    borderRadius: 20,
+    padding: 14,
+    borderWidth: 1.5,
     borderColor: '#A7F3D0',
+    alignItems: 'center',
+    gap: 10,
   },
-  completedButtonsRow: {
+  completeActions: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: ThemeSpacing.sm,
-  },
-  completedActionBtn: {
-    backgroundColor: '#F59E0B',
-    paddingHorizontal: ThemeSpacing.sm + 2,
-    paddingVertical: ThemeSpacing.xs + 2,
-    borderRadius: ThemeRadius.full,
+    gap: 10,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
   },
   playAgainBtn: {
-    backgroundColor: ThemeColors.primary,
-    paddingHorizontal: ThemeSpacing.sm + 2,
-    paddingVertical: ThemeSpacing.xs + 2,
-    borderRadius: ThemeRadius.full,
+    backgroundColor: '#D97706',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 14,
   },
-  finishBtn: {
-    width: '100%',
-    maxWidth: 320,
-    backgroundColor: ThemeColors.primary,
-    borderRadius: ThemeRadius.md,
-    paddingVertical: ThemeSpacing.sm + 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: ThemeSpacing.sm,
-    ...ThemeShadow.sm,
+  nextLevelBtn: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
   },
 });
