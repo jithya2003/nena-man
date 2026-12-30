@@ -50,7 +50,9 @@ import {
   AudioSupportCard,
   SimplificationCard,
 } from '@/components/reading-support/SupportActivityCard';
-import { M2Colors, M2StepMeta, getDifficultyMeta } from '@/components/reading-support/tokens';
+import { M2Colors, M2StepMeta } from '@/components/reading-support/tokens';
+import DifficultyIndicator from '@/components/reading-support/DifficultyIndicator';
+import ReadingEncouragement from '@/components/reading-support/ReadingEncouragement';
 import { useReducedMotion } from '@/components/reading-support/useReducedMotion';
 
 // Curated 3 Core Sentences for Interactive Demo with Reading Rate & Audio Comparison Metadata
@@ -379,10 +381,13 @@ export default function SpeechSessionScreen() {
   const [playingAudio, setPlayingAudio] = useState<'child' | 'target' | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState<'1.0x' | '0.75x'>('1.0x');
   const [ttsError, setTtsError] = useState<string | null>(null);
+  const [hasPlayedEncouragement, setHasPlayedEncouragement] = useState(false);
+  const [encouragementStopSignal, setEncouragementStopSignal] = useState(0);
   const audioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Safely stop and cancel any active speech utterance or fallback timer
   const stopActiveSpeech = useCallback(() => {
+    setEncouragementStopSignal((prev) => prev + 1);
     if (audioTimerRef.current) {
       clearTimeout(audioTimerRef.current);
       audioTimerRef.current = null;
@@ -1214,7 +1219,7 @@ export default function SpeechSessionScreen() {
 
         <View style={styles.titleBlock}>
           <AppText size="lg" weight="extrabold" color={M2Colors.text}>
-            කියවමු!
+            {currentSupportLevel === 0 ? 'තනිව කියවමු' : 'කියවමු!'}
           </AppText>
         </View>
 
@@ -1256,33 +1261,9 @@ export default function SpeechSessionScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* ── Sentence Card with Progressive Support (M2) ─────────────────── */}
         <View style={styles.sentenceCard}>
-          {/* Compact Top Meta Row: Labeled difficulty badge + accessible Help button */}
+          {/* Compact Top Meta Row: Single-line 3-bar difficulty indicator + accessible Help button */}
           <View style={styles.textSelectorRow}>
-            {(() => {
-              const diffMeta = getDifficultyMeta(predictedDifficulty);
-              return (
-                <View style={styles.difficultyBlock}>
-                  <AppText size="xs" weight="semibold" color={M2Colors.textMuted} style={styles.difficultyLabel}>
-                    දුෂ්කරතා මට්ටම
-                  </AppText>
-                  <View
-                    accessibilityLabel={diffMeta.accessibilityLabel}
-                    style={[
-                      styles.difficultyBadge,
-                      {
-                        backgroundColor: diffMeta.bg,
-                        borderColor: diffMeta.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons name={diffMeta.icon} size={14} color={diffMeta.color} />
-                    <AppText size="xs" weight="extrabold" color={diffMeta.color}>
-                      {diffMeta.label}
-                    </AppText>
-                  </View>
-                </View>
-              );
-            })()}
+            <DifficultyIndicator level={predictedDifficulty} />
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
               {!params.selectedText && !m2Analysis && (
@@ -1456,6 +1437,20 @@ export default function SpeechSessionScreen() {
             </TouchableOpacity>
           )}
         </View>
+
+        {/* ── Encouraging Artwork (initial independent attempt only) ────────── */}
+        {session.sessionStatus === 'idle' &&
+          !session.isRecording &&
+          !session.isProcessing &&
+          currentSupportLevel === 0 &&
+          unlockedSupportLevels.length === 0 && (
+            <ReadingEncouragement
+              audioEnabled={audioAssistance}
+              hasPlayed={hasPlayedEncouragement}
+              onPlayed={() => setHasPlayedEncouragement(true)}
+              stopSignal={encouragementStopSignal}
+            />
+          )}
 
         {/* ── Offline Alert Banner ─────────────────────────────────────────── */}
         {session.isOffline && (
@@ -2094,7 +2089,7 @@ const styles = StyleSheet.create({
     opacity: 0.72,
   },
   sentenceDisplay: {
-    backgroundColor: M2Colors.primarySoft,
+    backgroundColor: '#E4F3E9',
     paddingHorizontal: 18,
     paddingVertical: 22,
     borderRadius: 18,

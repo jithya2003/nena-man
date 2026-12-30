@@ -64,6 +64,8 @@ export interface DifficultyDisplayMeta {
   label: string;
   accessibilityLabel: string;
   icon: 'leaf-outline' | 'layers-outline' | 'star-outline';
+  bars: 1 | 2 | 3;
+  barColor: string;
   bg: string;
   border: string;
   color: string;
@@ -79,8 +81,10 @@ export function getDifficultyMeta(level: DifficultyLevel | string): DifficultyDi
     case 'Easy':
       return {
         label: 'පහසු',
-        accessibilityLabel: 'පාඨයේ මට්ටම: පහසු',
+        accessibilityLabel: 'දුෂ්කරතා මට්ටම: පහසු',
         icon: 'leaf-outline',
+        bars: 1,
+        barColor: M2Colors.primary,
         bg: M2Colors.primarySoft,
         border: M2Colors.primaryBorder,
         color: M2Colors.primary,
@@ -88,8 +92,10 @@ export function getDifficultyMeta(level: DifficultyLevel | string): DifficultyDi
     case 'Hard':
       return {
         label: 'අභියෝගයක්',
-        accessibilityLabel: 'පාඨයේ මට්ටම: අභියෝගයක්',
+        accessibilityLabel: 'දුෂ්කරතා මට්ටම: අභියෝගයක්',
         icon: 'star-outline',
+        bars: 3,
+        barColor: M2Colors.challengeDot,
         bg: M2Colors.challengeSoft,
         border: M2Colors.challengeBorder,
         color: M2Colors.challenge,
@@ -98,8 +104,10 @@ export function getDifficultyMeta(level: DifficultyLevel | string): DifficultyDi
     default:
       return {
         label: 'මධ්‍යම',
-        accessibilityLabel: 'පාඨයේ මට්ටම: මධ්‍යම',
+        accessibilityLabel: 'දුෂ්කරතා මට්ටම: මධ්‍යම',
         icon: 'layers-outline',
+        bars: 2,
+        barColor: M2Colors.audio,
         bg: M2Colors.mediumSoft,
         border: M2Colors.mediumBorder,
         color: M2Colors.medium,

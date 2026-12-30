@@ -19,7 +19,60 @@ import type { SplitWord } from '@/services/readingTextService';
 import { M2Colors } from './tokens';
 import { useReducedMotion } from './useReducedMotion';
 
-// ── Level 1: Automatic Sequential Focus Highlight (restored original behaviour) ──
+// ── Level 1: Unified Reusable Highlight Tile & Automatic Sequential Cycling ───
+
+interface HighlightTileProps {
+  text: string;
+  isFocused: boolean;
+  reduceMotion: boolean;
+}
+
+/**
+ * Shared rounded tile used identically for BOTH sentence words and individual
+ * word graphemes (including two-letter words). Highlighting applies ONLY to
+ * the tile background & border — text colour, size, weight, opacity, and
+ * layout geometry remain strictly identical in both states.
+ */
+function HighlightTile({ text, isFocused, reduceMotion }: HighlightTileProps) {
+  const highlightOpacity = useRef(new Animated.Value(isFocused ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      highlightOpacity.setValue(isFocused ? 1 : 0);
+      return;
+    }
+    Animated.timing(highlightOpacity, {
+      toValue: isFocused ? 1 : 0,
+      duration: 180,
+      useNativeDriver: true,
+    }).start();
+  }, [isFocused, reduceMotion, highlightOpacity]);
+
+  return (
+    <View
+      accessibilityLabel={text}
+      accessibilityState={{ selected: isFocused }}
+      style={styles.highlightTile}
+    >
+      {/* Gentle animated amber overlay strictly behind text (never alters text colour/size) */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.highlightTileOverlay,
+          { opacity: highlightOpacity },
+        ]}
+      />
+      <AppText
+        size="xl"
+        weight="extrabold"
+        color="#172820"
+        style={styles.sinhalaDisplay}
+      >
+        {text}
+      </AppText>
+    </View>
+  );
+}
 
 interface WordFocusCardProps {
   isWord: boolean;
@@ -34,36 +87,22 @@ export function WordFocusCard({
   highlightUnits,
   activeHighlightIndex,
 }: WordFocusCardProps) {
+  const reduceMotion = useReducedMotion();
   const items = isWord ? graphemes : highlightUnits;
   const total = items.length;
   const safeIdx = total > 0 ? activeHighlightIndex % total : 0;
 
   return (
     <View style={styles.surfaceWrap}>
-      <View style={isWord ? styles.wordSingleWrap : styles.wordsRow}>
-        {items.map((unit, idx) => {
-          const isFocused = idx === safeIdx;
-          return (
-            <View
-              key={`${isWord ? 'akuru' : 'unit'}-${idx}`}
-              accessibilityLabel={unit}
-              accessibilityState={{ selected: isFocused }}
-              style={[
-                isWord ? styles.akuruBox : styles.wordChip,
-                isFocused && (isWord ? styles.akuruBoxFocused : styles.wordChipFocused),
-              ]}
-            >
-              <AppText
-                size={isWord ? 'xxl' : 'xl'}
-                weight="extrabold"
-                color={isFocused ? M2Colors.focusText : M2Colors.text}
-                style={styles.sinhalaDisplay}
-              >
-                {unit}
-              </AppText>
-            </View>
-          );
-        })}
+      <View style={styles.tilesRow}>
+        {items.map((unit, idx) => (
+          <HighlightTile
+            key={`${isWord ? 'akuru' : 'unit'}-${idx}`}
+            text={unit}
+            isFocused={idx === safeIdx}
+            reduceMotion={reduceMotion}
+          />
+        ))}
       </View>
     </View>
   );
@@ -324,7 +363,7 @@ export function SimplificationCard({
 
 const styles = StyleSheet.create({
   surfaceWrap: {
-    backgroundColor: M2Colors.primarySoft,
+    backgroundColor: '#E4F3E9',
     borderRadius: 18,
     paddingHorizontal: 16,
     paddingVertical: 20,
@@ -334,7 +373,7 @@ const styles = StyleSheet.create({
     minHeight: 112,
   },
   calmGreenSurface: {
-    backgroundColor: M2Colors.primarySoft,
+    backgroundColor: '#E4F3E9',
   },
   calmBlueSurface: {
     backgroundColor: M2Colors.audioSoft,
@@ -347,52 +386,39 @@ const styles = StyleSheet.create({
     lineHeight: 40,
     letterSpacing: 0.3,
   },
-  // Level 1: Centre-aligned interactive word / akuru focus
-  wordsRow: {
+  // Level 1: Unified rounded tile style for BOTH sentence words and individual word units
+  tilesRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: 10,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
     width: '100%',
   },
-  wordChip: {
+  highlightTile: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: 14,
     backgroundColor: '#FFFFFF',
     borderWidth: 2,
-    borderColor: 'transparent',
-    minHeight: 48,
+    borderColor: '#CDE4D5',
+    minWidth: 48,
+    minHeight: 52,
     justifyContent: 'center',
     alignItems: 'center',
+    overflow: 'hidden',
   },
-  wordChipFocused: {
-    backgroundColor: M2Colors.focusSoft,
-    borderColor: M2Colors.focus,
-  },
-  wordSingleWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    alignSelf: 'center',
-    gap: 4,
-  },
-  akuruBox: {
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 10,
-    minWidth: 38,
-    alignItems: 'center',
-  },
-  akuruBoxFocused: {
-    backgroundColor: M2Colors.focus,
+  highlightTileOverlay: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    bottom: -2,
+    left: -2,
+    borderRadius: 14,
+    backgroundColor: '#FFE29A',
+    borderWidth: 2,
+    borderColor: '#E6B13D',
   },
   // Level 2: Akuru / Syllable Split
   sentenceGroups: {

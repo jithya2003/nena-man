@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Alert,
   Platform,
   Image,
   ActivityIndicator,
   Modal,
+  useWindowDimensions,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { connectionService } from "@/services/connectionService";
@@ -52,8 +54,39 @@ function M2SimplificationCard() {
   const [oovModalVisible, setOovModalVisible] = useState(false);
   const [oovTokens, setOovTokens] = useState<string[]>([]);
   const [oovMessage, setOovMessage] = useState("");
-  const { hasActiveConsent } = useConsentPrivacy();
+  const [showConsentPopover, setShowConsentPopover] = useState(false);
+  const [consentAnchor, setConsentAnchor] = useState({ right: 20, top: 120 });
+  const consentBtnRef = useRef<View>(null);
+  const { width: winWidth } = useWindowDimensions();
+  const { consentState, hasActiveConsent } = useConsentPrivacy();
+  const isConsentDenied = consentState.permissionChoice === "denied";
+  const consentStatusLabel = hasActiveConsent
+    ? "දෙමාපිය අවසරය ලබා දී ඇත"
+    : isConsentDenied
+      ? "දෙමාපිය අවසරය සීමා කර ඇත"
+      : "දෙමාපිය අවසරය ලබා දී නැත";
   const router = useRouterM2();
+
+  const handleToggleConsentPopover = () => {
+    if (showConsentPopover) {
+      setShowConsentPopover(false);
+      return;
+    }
+    const node = consentBtnRef.current;
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x, y, w, h) => {
+        if (typeof x === "number" && typeof y === "number") {
+          setConsentAnchor({
+            right: Math.max(16, winWidth - (x + w)),
+            top: y + (h || 38) + 8,
+          });
+        }
+        setShowConsentPopover(true);
+      });
+    } else {
+      setShowConsentPopover(true);
+    }
+  };
   const { t } = useLanguage();
 
   const handleStartReading = async () => {
@@ -125,7 +158,7 @@ function M2SimplificationCard() {
 
   return (
     <View style={m2Styles.card}>
-      {/* Clean Header: Friendly Sinhala title + quiet parental consent link */}
+      {/* Clean Header: Friendly Sinhala title + compact parental consent shield */}
       <View style={m2Styles.headerRow}>
         <View style={m2Styles.titleRow}>
           <Ionicons name="book-outline" size={20} color={M2Colors.primary} />
@@ -133,18 +166,88 @@ function M2SimplificationCard() {
             අද කියවමු!
           </AppText>
         </View>
-        <TouchableOpacity
-          onPress={() => router.push("/(child)/consent-privacy")}
-          style={m2Styles.consentLink}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="දෙමාපිය අවසර"
+        <View ref={consentBtnRef} collapsable={false} style={m2Styles.consentWrap}>
+          <TouchableOpacity
+            onPress={handleToggleConsentPopover}
+            style={[
+              m2Styles.consentIconBtn,
+              hasActiveConsent
+                ? m2Styles.consentIconBtnGranted
+                : isConsentDenied
+                  ? m2Styles.consentIconBtnRestricted
+                  : m2Styles.consentIconBtnPending,
+            ]}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={consentStatusLabel}
+            accessibilityHint="තත්ත්වය බැලීමට ඔබන්න"
+          >
+            <Ionicons
+              name={hasActiveConsent ? "shield-checkmark-outline" : "shield-outline"}
+              size={18}
+              color={
+                hasActiveConsent
+                  ? M2Colors.primary
+                  : isConsentDenied
+                    ? M2Colors.challenge
+                    : M2Colors.textMuted
+              }
+            />
+          </TouchableOpacity>
+        </View>
+
+        {/* Full-screen transparent Modal ensures outside tap anywhere hides popover */}
+        <Modal
+          visible={showConsentPopover}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowConsentPopover(false)}
         >
-          <Ionicons name="shield-checkmark-outline" size={14} color={M2Colors.textMuted} />
-          <AppText size="xs" weight="semibold" color={M2Colors.textMuted}>
-            දෙමාපිය අවසර
-          </AppText>
-        </TouchableOpacity>
+          <Pressable
+            style={m2Styles.consentBackdrop}
+            onPress={() => setShowConsentPopover(false)}
+            accessibilityLabel="වසන්න"
+          >
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => {
+                setShowConsentPopover(false);
+                router.push("/(child)/consent-privacy");
+              }}
+              style={[
+                m2Styles.consentPopover,
+                ThemeShadow.sm,
+                {
+                  top: consentAnchor.top,
+                  right: consentAnchor.right,
+                },
+                hasActiveConsent
+                  ? m2Styles.consentPopoverGranted
+                  : m2Styles.consentPopoverPending,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${consentStatusLabel}. පෞද්ගලිකත්ව සැකසුම් විවෘත කරන්න`}
+            >
+              <Ionicons
+                name={hasActiveConsent ? "shield-checkmark" : "shield-outline"}
+                size={14}
+                color={
+                  hasActiveConsent
+                    ? "#A7F3D0"
+                    : isConsentDenied
+                      ? M2Colors.focus
+                      : "#E2E8F0"
+                }
+              />
+              <AppText size="xs" weight="semibold" color="#FFFFFF" style={{ flexShrink: 1 }}>
+                {consentStatusLabel}
+              </AppText>
+              {!hasActiveConsent && (
+                <Ionicons name="chevron-forward" size={14} color="#FFFFFF" />
+              )}
+            </TouchableOpacity>
+          </Pressable>
+        </Modal>
       </View>
 
       {/* Main Visual Focus: Reading Passage */}
@@ -324,20 +427,57 @@ const m2Styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 14,
     gap: 8,
+    zIndex: 20,
   },
   titleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  consentLink: {
+  consentWrap: {
+    position: "relative",
+    zIndex: 30,
+  },
+  consentIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+  },
+  consentIconBtnGranted: {
+    backgroundColor: M2Colors.primarySoft,
+    borderColor: M2Colors.primaryBorder,
+  },
+  consentIconBtnRestricted: {
+    backgroundColor: M2Colors.challengeSoft,
+    borderColor: M2Colors.challengeBorder,
+  },
+  consentIconBtnPending: {
+    backgroundColor: M2Colors.surfaceMuted,
+    borderColor: M2Colors.border,
+  },
+  consentBackdrop: {
+    flex: 1,
+    backgroundColor: "transparent",
+  },
+  consentPopover: {
+    position: "absolute",
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderRadius: ThemeRadius.full,
-    minHeight: 36,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    minWidth: 210,
+    maxWidth: 268,
+  },
+  consentPopoverGranted: {
+    backgroundColor: M2Colors.text,
+  },
+  consentPopoverPending: {
+    backgroundColor: "#334A3F",
   },
   sentenceBlock: {
     backgroundColor: M2Colors.primarySoft,

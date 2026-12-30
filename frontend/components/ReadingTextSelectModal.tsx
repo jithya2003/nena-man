@@ -25,6 +25,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { M2Colors } from './reading-support/tokens';
 import AppText from './AppText';
 import {
+  buildReadingOptionKey,
   getReadingTextOptions,
   ReadingTextOption,
 } from '@/services/readingTextService';
@@ -133,6 +134,27 @@ export default function ReadingTextSelectModal({
     }
 
     setValidationError(null);
+
+    // Prevent duplicate custom entries matching an existing reading option
+    const customKey = buildReadingOptionKey(trimmed, profileGrade, customTextType);
+    const existingMatch = readingOptions.find(
+      (opt) => buildReadingOptionKey(opt.text, opt.gradeLevel, opt.textType) === customKey
+    );
+    if (existingMatch) {
+      const mappedType: 'word' | 'short sentence' =
+        existingMatch.textType === 'word' ? 'word' : 'short sentence';
+      onSelectText(
+        existingMatch.text,
+        existingMatch.id,
+        existingMatch.gradeLevel as 1 | 2 | 3,
+        mappedType
+      );
+      setCustomInput('');
+      setHasManuallySelectedType(false);
+      onClose();
+      return;
+    }
+
     /**
      * PROTOTYPE ASSUMPTION:
      * Custom text lacks educational-source grade metadata. For prototype inference,

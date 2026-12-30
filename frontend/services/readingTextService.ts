@@ -426,10 +426,41 @@ export const MOCK_READING_OPTIONS: ReadingTextOption[] = [
 // ── 7. Helper & Service Functions ─────────────────────────────────────────────
 
 /**
- * Returns the list of curated reading text options.
+ * Produces a canonical comparison key for deduplicating Sinhala reading entries
+ * by normalized text, grade level, and text type (preserving legitimate entries
+ * that differ in grade or category).
+ */
+export function buildReadingOptionKey(
+  text: string,
+  gradeLevel: number,
+  textType: 'word' | 'short_sentence' | 'short sentence'
+): string {
+  const normalizedText = (text || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalizedType = textType === 'word' ? 'word' : 'short_sentence';
+  return `${normalizedText}|${gradeLevel}|${normalizedType}`;
+}
+
+/**
+ * Returns the deduplicated list of curated reading text options.
+ * Keeps the first canonical record (preserving valid IDs & metadata) while
+ * leaving MOCK_READING_OPTIONS intact for direct ID lookups.
  */
 export function getReadingTextOptions(): ReadingTextOption[] {
-  return MOCK_READING_OPTIONS;
+  const seen = new Set<string>();
+  const unique: ReadingTextOption[] = [];
+
+  for (const opt of MOCK_READING_OPTIONS) {
+    const key = buildReadingOptionKey(opt.text, opt.gradeLevel, opt.textType);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(opt);
+    }
+  }
+
+  return unique;
 }
 
 /**
