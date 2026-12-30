@@ -23,7 +23,7 @@ import {
 } from '@/services/readingTextService';
 import type { TextDifficultySuccessResponse, DifficultyLevel } from '@/api/types';
 import { useAuth } from '@/context/AuthContext';
-import { YeahDoodleAnimation } from '@/components/YeahDoodleAnimation';
+import { CheerBalloonsOverlay } from '@/components/CheerBalloonsOverlay';
 import Svg, { Path } from 'react-native-svg';
 import {
   ThemeColors,
@@ -363,9 +363,14 @@ export default function SpeechSessionScreen() {
   const [showWinCelebration, setShowWinCelebration] = useState(false);
 
   useEffect(() => {
-    // TEMP FOR TESTING: trigger celebration on every reading (restore `&& analysisResult.accuracy === 100` after testing)
     if (analysisResult) {
-      setShowWinCelebration(true);
+      console.log('[M1] Celebration check:', {
+        isAccurate: analysisResult.isAccurate,
+        accuracy: analysisResult.accuracy,
+      });
+      if (analysisResult.isAccurate) {
+        setShowWinCelebration(true);
+      }
     }
   }, [analysisResult]);
   const { consentState, hasActiveConsent } = useConsentPrivacy();
@@ -467,15 +472,15 @@ export default function SpeechSessionScreen() {
       m2Analysis && m2Analysis.support && Array.isArray(m2Analysis.support.support_path)
         ? (m2Analysis.support.support_path as SupportLevelNumber[])
         : difficultyResult.applicableSupportLevels ||
-          getApplicableSupportLevels({
-            maxSupportLevel: difficultyResult.maxSupportLevel,
-            splitNeeded: difficultyResult.splitNeeded,
-            simplificationNeeded: difficultyResult.simplificationNeeded,
-            simplifiedText:
-              difficultyResult.simplifiedText ||
-              (isPracticeSentenceMatch ? currentSentence?.simplifiedSinhala : undefined) ||
-              null,
-          });
+        getApplicableSupportLevels({
+          maxSupportLevel: difficultyResult.maxSupportLevel,
+          splitNeeded: difficultyResult.splitNeeded,
+          simplificationNeeded: difficultyResult.simplificationNeeded,
+          simplifiedText:
+            difficultyResult.simplifiedText ||
+            (isPracticeSentenceMatch ? currentSentence?.simplifiedSinhala : undefined) ||
+            null,
+        });
 
     const allowedSet = new Set<SupportLevelNumber>(baseLevels);
     allowedSet.add(1);
@@ -1489,29 +1494,48 @@ export default function SpeechSessionScreen() {
         {/* ── Error / Recovery State (prevents dead ends) ───────────────────── */}
         {(session.sessionStatus === 'error' ||
           ((session.sessionStatus === 'done' || session.sessionStatus === 'partial_error') && !analysisResult)) && (
-          <View style={[styles.analyzingCard, ThemeShadow.sm]}>
-            <ErrorView
-              title={t('state.error.title')}
-              message={t('session.error.readingAnalysis')}
-              onRetry={() => session.retryStep('readingAnalysis')}
-              retryLabel="නැවත උත්සාහ කරමු"
-              secondaryLabel={t('common.back')}
-              onSecondaryAction={handleReset}
-            />
-          </View>
-        )}
+            <View style={[styles.analyzingCard, ThemeShadow.sm]}>
+              <ErrorView
+                title={t('state.error.title')}
+                message={t('session.error.readingAnalysis')}
+                onRetry={() => session.retryStep('readingAnalysis')}
+                retryLabel="නැවත උත්සාහ කරමු"
+                secondaryLabel={t('common.back')}
+                onSecondaryAction={handleReset}
+              />
+            </View>
+          )}
 
         {/* ── Result Dashboard ──────────────────────────────────────────── */}
         {(session.sessionStatus === 'done' || session.sessionStatus === 'partial_error') && analysisResult && (
           <Animated.View
             style={[
               styles.resultCard,
-              ThemeShadow.md,
-              { opacity: resultAnim, transform: [{ scale: resultAnim }] },
+              {
+                backgroundColor: 'transparent',
+                padding: 0,
+                borderWidth: 0,
+                shadowOpacity: 0,
+                elevation: 0,
+                opacity: resultAnim,
+                transform: [{ scale: resultAnim }],
+              },
             ]}
           >
             {/* ── Compact Progressive Reading Support Path (M2) ───────────── */}
-            <View style={{ marginBottom: ThemeSpacing.sm }}>
+            <View
+              style={[
+                ThemeShadow.sm,
+                {
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 24,
+                  padding: 16,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                },
+              ]}
+            >
               <SupportPath
                 currentSupportLevel={currentSupportLevel}
                 applicableLevels={applicableSupportLevels}
@@ -1525,7 +1549,14 @@ export default function SpeechSessionScreen() {
             <View
               style={[
                 styles.accuracyHeader,
-                { backgroundColor: analysisResult.isAccurate ? '#EAF7EE' : '#FEF3C7' },
+                ThemeShadow.sm,
+                {
+                  backgroundColor: analysisResult.isAccurate ? '#EAF7EE' : '#FEF3C7',
+                  borderRadius: 20,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: analysisResult.isAccurate ? '#D1FAE5' : '#FDE68A',
+                },
               ]}
             >
               <AppText
@@ -1534,7 +1565,7 @@ export default function SpeechSessionScreen() {
                 color={analysisResult.isAccurate ? ThemeColors.primary : '#B45309'}
               >
                 {analysisResult.isAccurate
-                  ? '✅ විශිෂ්ටයි! ඉතා පැහැදිලි නිවැරදි උච්චාරණයක්'
+                  ? '✅ විශිෂ්ටයි! නිවැරදි උච්චාරණයක්'
                   : `පොඩි වැරදීමක්${childName ? `, ${childName}` : ''}! 😊`}
               </AppText>
             </View>
@@ -1584,7 +1615,20 @@ export default function SpeechSessionScreen() {
 
 
             {/* Transcription Box */}
-            <View style={styles.transcriptionBox}>
+            <View
+              style={[
+                styles.transcriptionBox,
+                ThemeShadow.sm,
+                {
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 20,
+                  padding: 16,
+                  marginBottom: 14,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                },
+              ]}
+            >
               <AppText size="xs" weight="bold" color={ThemeColors.textMuted}>
                 මගේ කථනය:
               </AppText>
@@ -1596,11 +1640,61 @@ export default function SpeechSessionScreen() {
             {/* Playback of the exact recording analyzed above */}
             <RecordingPlayback audioUri={session.audioUri} />
 
+            {/* Correct Pronunciation Playback Bar */}
+            {audioAssistance && (
+              <View
+                style={[
+                  ThemeShadow.sm,
+                  {
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: 20,
+                    padding: 14,
+                    marginBottom: 14,
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                  },
+                ]}
+              >
+                <TouchableOpacity
+                  onPress={() => handlePlayAudio('target')}
+                  activeOpacity={0.8}
+                  style={{
+                    backgroundColor: playingAudio === 'target' ? '#0B7A44' : '#EAF7EE',
+                    borderWidth: 1.5,
+                    borderColor: '#0B7A44',
+                    borderRadius: 16,
+                    paddingHorizontal: 14,
+                    paddingVertical: 8,
+                  }}
+                >
+                  <AppText
+                    size="xs"
+                    weight="extrabold"
+                    color={playingAudio === 'target' ? '#FFFFFF' : '#0B7A44'}
+                  >
+                    {playingAudio === 'target' ? '🔊 වාදනය වේ...' : '▶ නිවැරදි හඬ'}
+                  </AppText>
+                </TouchableOpacity>
+                <View style={{ flex: 1, height: 6, backgroundColor: '#E2E8F0', borderRadius: 3, overflow: 'hidden' }}>
+                  <View
+                    style={{
+                      width: playingAudio === 'target' ? '100%' : '0%',
+                      height: '100%',
+                      backgroundColor: '#0B7A44',
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+
             {/* Error Breakdown Section */}
             {analysisResult.errors.length > 0 ? (
-              <View style={[styles.errorsSection, { backgroundColor: '#EAF7EE', borderRadius: 24, padding: 16, borderWidth: 1, borderColor: '#D1FAE5' }]}>
+              <View style={[styles.errorsSection, ThemeShadow.sm, { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#E2E8F0' }]}>
                 <AppText size="sm" weight="extrabold" color="#065F46" style={{ marginBottom: 12 }}>
-                  🔍 හඳුනාගත් උච්චාරණ දෝෂ වර්ගීකරණය:
+                  දෝෂය
                 </AppText>
                 {analysisResult.errors.map((err: any, idx: number) => {
                   const meta = ERROR_META[(err.type as keyof typeof ERROR_META) || 'substitution'] || ERROR_META.substitution;
@@ -1648,11 +1742,11 @@ export default function SpeechSessionScreen() {
             )}
 
             {/* ── FEATURE 1: FLUENCY & READING RATE METRICS (WPM & චතුරතාව) ── */}
-            <View style={[styles.fluencySection, { backgroundColor: '#EAF7EE', borderRadius: 24, padding: 16, borderWidth: 1, borderColor: '#D1FAE5' }]}>
+            <View style={[styles.fluencySection, ThemeShadow.sm, { backgroundColor: '#FFFFFF', borderRadius: 24, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: '#E2E8F0' }]}>
               <View style={[styles.fluencyHeaderRow, { marginBottom: 12 }]}>
                 <AppText size="sm">⏱️</AppText>
                 <AppText size="sm" weight="extrabold" color="#065F46" style={{ marginLeft: 6 }}>
-                  කියවීමේ චතුරතාව & වේගය (Fluency & Reading Rate)
+                  මිනුම්
                 </AppText>
               </View>
 
@@ -1685,66 +1779,6 @@ export default function SpeechSessionScreen() {
                   )}
                 </TouchableOpacity>
 
-                {/* Metric 2: Fluency Index */}
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => setActiveMetricInfo((prev) => (prev === 'fluency' ? null : 'fluency'))}
-                  style={[styles.fluencyMetricCard, { backgroundColor: '#FFFFFF', borderRadius: 18, flexDirection: 'column', alignItems: 'stretch', paddingVertical: 12, paddingHorizontal: 14, borderWidth: 0 }]}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <View style={{ flex: 1, marginRight: 16 }}>
-                      <AppText size="xs" weight="bold" color={ThemeColors.textMuted}>
-                        චතුරතා දර්ශකය ℹ️
-                      </AppText>
-                      <View style={[styles.miniProgressBarTrack, { marginTop: 6 }]}>
-                        <View
-                          style={[
-                            styles.miniProgressBarFill,
-                            {
-                              width: `${analysisResult.fluencyScore}%`,
-                              backgroundColor:
-                                analysisResult.fluencyScore >= 80 ? '#10B981' : '#F59E0B',
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                    <AppText size="xl" weight="extrabold" color="#D97706">
-                      {analysisResult.fluencyScore}%
-                    </AppText>
-                  </View>
-                  {activeMetricInfo === 'fluency' && (
-                    <View style={{ marginTop: 10, backgroundColor: '#FFFBEB', borderRadius: 14, padding: 10, borderWidth: 1, borderColor: '#FDE68A' }}>
-                      <AppText size="xs" color="#92400E">
-                        💭 වචන පැකිලීමකින් තොරව නිවැරදිව කියවූ ප්‍රතිශතයයි. නිරවද්‍යතාවය සහ වේගය අනුව ලැබේ.
-                      </AppText>
-                    </View>
-                  )}
-                </TouchableOpacity>
-
-                {/* Metric 3: Avg Pause Duration */}
-                <TouchableOpacity
-                  activeOpacity={0.85}
-                  onPress={() => setActiveMetricInfo((prev) => (prev === 'pause' ? null : 'pause'))}
-                  style={[styles.fluencyMetricCard, { backgroundColor: '#FFFFFF', borderRadius: 18, flexDirection: 'column', alignItems: 'stretch', paddingVertical: 12, paddingHorizontal: 14, borderWidth: 0 }]}
-                >
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <AppText size="xs" weight="bold" color={ThemeColors.textMuted}>
-                      සාමාන්‍ය පැකිලීම ℹ️
-                    </AppText>
-                    <AppText size="lg" weight="extrabold" color="#DC2626">
-                      {analysisResult.avgPauseDuration}
-                    </AppText>
-                  </View>
-                  {activeMetricInfo === 'pause' && (
-                    <View style={{ marginTop: 10, backgroundColor: '#FEF2F2', borderRadius: 14, padding: 10, borderWidth: 1, borderColor: '#FECACA' }}>
-                      <AppText size="xs" color="#991B1B">
-                        💭 වචන අතර නැවතුණු සාමාන්‍ය කාලයයි. කටහඬේ විරාම කාලය මැනීමෙන් ගණනය කෙරේ.
-                      </AppText>
-                    </View>
-                  )}
-                </TouchableOpacity>
-
                 {/* Metric 4: Syllables / Sec */}
                 <TouchableOpacity
                   activeOpacity={0.85}
@@ -1770,110 +1804,125 @@ export default function SpeechSessionScreen() {
               </View>
             </View>
 
-            {/* ── FEATURE 2: SLOW-MOTION AUDIO COMPARISON PLAYER ── */}
-            <View style={styles.audioCompareCard}>
-              <View style={styles.audioCompareTopHeader}>
-                <View style={styles.audioCompareTitleRow}>
-                  <AppText size="sm">🔊</AppText>
-                  <AppText size="xs" weight="extrabold" color={ThemeColors.primary} style={styles.audioCompareTitleText}>
-                    ශ්‍රව්‍ය සංසන්දනය & මන්දගාමී වාදනය (Audio Compare)
-                  </AppText>
-                </View>
-
-                {/* Speed Toggle Pills (1.0x vs 0.75x) */}
-                {audioAssistance && <View style={styles.speedToggleContainer}>
-                  <TouchableOpacity
-                    style={[styles.speedPill, playbackSpeed === '1.0x' && styles.speedPillActive]}
-                    onPress={() => setPlaybackSpeed('1.0x')}
-                    activeOpacity={0.7}
-                  >
-                    <AppText
-                      size="xs"
-                      weight="bold"
-                      color={playbackSpeed === '1.0x' ? '#FFFFFF' : ThemeColors.textSecondary}
-                    >
-                      1.0x
-                    </AppText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.speedPill, playbackSpeed === '0.75x' && styles.speedPillActive]}
-                    onPress={() => setPlaybackSpeed('0.75x')}
-                    activeOpacity={0.7}
-                  >
-                    <AppText
-                      size="xs"
-                      weight="bold"
-                      color={playbackSpeed === '0.75x' ? '#FFFFFF' : ThemeColors.textSecondary}
-                    >
-                      0.75x මන්දගාමී
-                    </AppText>
-                  </TouchableOpacity>
-                </View>}
-              </View>
-
-              <View style={styles.audioPlayersWrapper}>
-                {/* Audio 1: Spoken Voice (Child) */}
-                <View style={styles.audioTrackBox}>
-                  <View style={{ flex: 1 }}>
-                    <AppText size="xs" color={ThemeColors.textMuted} weight="bold">
-                      🎙️ ඔබ කියවූ ශබ්දය:
-                    </AppText>
-                    <AppText size="md" weight="extrabold" color="#DC2626" style={{ marginTop: 2 }}>
-                      "{analysisResult.spokenWord}"
+            {/* ── FEATURE 2: SLOW-MOTION AUDIO COMPARISON PLAYER (Hidden) ── */}
+            {false && (
+              <View
+                style={[
+                  styles.audioCompareCard,
+                  ThemeShadow.sm,
+                  {
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: 22,
+                    padding: 16,
+                    marginBottom: 14,
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                  },
+                ]}
+              >
+                <View style={styles.audioCompareTopHeader}>
+                  <View style={styles.audioCompareTitleRow}>
+                    <AppText size="sm">🔊</AppText>
+                    <AppText size="xs" weight="extrabold" color={ThemeColors.primary} style={styles.audioCompareTitleText}>
+                      ශ්‍රව්‍ය සංසන්දනය & මන්දගාමී වාදනය (Audio Compare)
                     </AppText>
                   </View>
 
-                  {audioAssistance && <TouchableOpacity
-                    style={[styles.audioPlayBtn, playingAudio === 'child' && styles.audioPlayBtnActive]}
-                    onPress={() => handlePlayAudio('child')}
-                    activeOpacity={0.8}
-                  >
-                    <AppText size="xs" weight="bold" color={playingAudio === 'child' ? '#FFFFFF' : ThemeColors.primary}>
-                      {playingAudio === 'child' ? '🔊 වාදනය වේ...' : '▶ ශ්‍රවණය'}
-                    </AppText>
-                  </TouchableOpacity>}
-                </View>
-
-                {/* Audio 2: Target Correct Audio (Audio Support) */}
-                <View style={[styles.audioTrackBox, styles.audioTrackTarget]}>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                      <AppText size="xs" color="#047857" weight="bold">
-                        🌟 නිවැරදි උච්චාරණය:
+                  {/* Speed Toggle Pills (1.0x vs 0.75x) */}
+                  {audioAssistance && <View style={styles.speedToggleContainer}>
+                    <TouchableOpacity
+                      style={[styles.speedPill, playbackSpeed === '1.0x' && styles.speedPillActive]}
+                      onPress={() => setPlaybackSpeed('1.0x')}
+                      activeOpacity={0.7}
+                    >
+                      <AppText
+                        size="xs"
+                        weight="bold"
+                        color={playbackSpeed === '1.0x' ? '#FFFFFF' : ThemeColors.textSecondary}
+                      >
+                        1.0x
                       </AppText>
-                      {playbackSpeed === '0.75x' && (
-                        <View style={styles.slowBadge}>
-                          <AppText size="xs" color="#047857" weight="bold">
-                            0.75x
-                          </AppText>
-                        </View>
-                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.speedPill, playbackSpeed === '0.75x' && styles.speedPillActive]}
+                      onPress={() => setPlaybackSpeed('0.75x')}
+                      activeOpacity={0.7}
+                    >
+                      <AppText
+                        size="xs"
+                        weight="bold"
+                        color={playbackSpeed === '0.75x' ? '#FFFFFF' : ThemeColors.textSecondary}
+                      >
+                        0.75x මන්දගාමී
+                      </AppText>
+                    </TouchableOpacity>
+                  </View>}
+                </View>
+
+                <View style={styles.audioPlayersWrapper}>
+                  {/* Audio 1: Spoken Voice (Child) */}
+                  <View style={styles.audioTrackBox}>
+                    <View style={{ flex: 1 }}>
+                      <AppText size="xs" color={ThemeColors.textMuted} weight="bold">
+                        🎙️ ඔබ කියවූ ශබ්දය:
+                      </AppText>
+                      <AppText size="md" weight="extrabold" color="#DC2626" style={{ marginTop: 2 }}>
+                        "{analysisResult.spokenWord}"
+                      </AppText>
                     </View>
-                    <AppText size="md" weight="extrabold" color="#047857" style={{ marginTop: 2 }}>
-                      "{analysisResult.targetWord}"
-                    </AppText>
-                    <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 1 }}>
-                      {analysisResult.phoneticBreakdown}
-                    </AppText>
+
+                    {audioAssistance && <TouchableOpacity
+                      style={[styles.audioPlayBtn, playingAudio === 'child' && styles.audioPlayBtnActive]}
+                      onPress={() => handlePlayAudio('child')}
+                      activeOpacity={0.8}
+                    >
+                      <AppText size="xs" weight="bold" color={playingAudio === 'child' ? '#FFFFFF' : ThemeColors.primary}>
+                        {playingAudio === 'child' ? '🔊 වාදනය වේ...' : '▶ ශ්‍රවණය'}
+                      </AppText>
+                    </TouchableOpacity>}
                   </View>
 
-                  {audioAssistance && <TouchableOpacity
-                    style={[styles.audioPlayBtnSuccess, playingAudio === 'target' && styles.audioPlayBtnSuccessActive]}
-                    onPress={() => handlePlayAudio('target')}
-                    activeOpacity={0.8}
-                  >
-                    <AppText
-                      size="xs"
-                      weight="bold"
-                      color={playingAudio === 'target' ? '#FFFFFF' : '#047857'}
+                  {/* Audio 2: Target Correct Audio (Audio Support) */}
+                  <View style={[styles.audioTrackBox, styles.audioTrackTarget]}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                        <AppText size="xs" color="#047857" weight="bold">
+                          🌟 නිවැරදි උච්චාරණය:
+                        </AppText>
+                        {playbackSpeed === '0.75x' && (
+                          <View style={styles.slowBadge}>
+                            <AppText size="xs" color="#047857" weight="bold">
+                              0.75x
+                            </AppText>
+                          </View>
+                        )}
+                      </View>
+                      <AppText size="md" weight="extrabold" color="#047857" style={{ marginTop: 2 }}>
+                        "{analysisResult.targetWord}"
+                      </AppText>
+                      <AppText size="xs" color={ThemeColors.textSecondary} style={{ marginTop: 1 }}>
+                        {analysisResult.phoneticBreakdown}
+                      </AppText>
+                    </View>
+
+                    {audioAssistance && <TouchableOpacity
+                      style={[styles.audioPlayBtnSuccess, playingAudio === 'target' && styles.audioPlayBtnSuccessActive]}
+                      onPress={() => handlePlayAudio('target')}
+                      activeOpacity={0.8}
                     >
-                      {playingAudio === 'target' ? '🔊 වාදනය වේ...' : '🔊 හඬ අසමු'}
-                    </AppText>
-                  </TouchableOpacity>}
+                      <AppText
+                        size="xs"
+                        weight="bold"
+                        color={playingAudio === 'target' ? '#FFFFFF' : '#047857'}
+                      >
+                        {playingAudio === 'target' ? '🔊 වාදනය වේ...' : '🔊 හඬ අසමු'}
+                      </AppText>
+                    </TouchableOpacity>}
+                  </View>
                 </View>
               </View>
-            </View>
+            )}
 
             {/* Action Buttons Row */}
             <View style={styles.resultActionsRow}>
@@ -1937,41 +1986,12 @@ export default function SpeechSessionScreen() {
           // Fallback active
         }}
       />
-      {/* 100% Accuracy Full-Screen Duolingo-Style Celebration */}
-      <Modal
+      {/* 100% Accuracy Full-Screen Cheer Balloons & Decorations */}
+      <CheerBalloonsOverlay
         visible={showWinCelebration}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowWinCelebration(false)}
-      >
-        <View
-          style={{
-            flex: 1,
-            backgroundColor: 'rgba(244, 249, 245, 0.96)',
-            justifyContent: 'center',
-            alignItems: 'center',
-            padding: 24,
-          }}
-        >
-          <TouchableOpacity
-            activeOpacity={1}
-            onPress={() => setShowWinCelebration(false)}
-            style={{ alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}
-          >
-            {showWinCelebration && (
-              <YeahDoodleAnimation
-                width={280}
-                height={300}
-                autoPlay
-                onComplete={() => setShowWinCelebration(false)}
-              />
-            )}
-            <AppText size="lg" weight="extrabold" color="#0B7A44" style={{ marginTop: 8 }}>
-              නියමයි{childName ? `, ${childName}` : ''}! 100% නිවැරදියි! 🌟
-            </AppText>
-          </TouchableOpacity>
-        </View>
-      </Modal>
+        childName={childName}
+        onComplete={() => setShowWinCelebration(false)}
+      />
     </SafeAreaView>
   );
 }

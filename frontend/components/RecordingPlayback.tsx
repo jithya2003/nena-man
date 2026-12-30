@@ -174,10 +174,6 @@ export default function RecordingPlayback({ audioUri }: RecordingPlaybackProps) 
 
   return (
     <View style={styles.container}>
-      <AppText size="xs" weight="bold" color={ThemeColors.textMuted}>
-        🎧 ඔබේ කියවීමට සවන් දෙන්න (Listen to Your Reading):
-      </AppText>
-
       {error ? (
         <AppText size="xs" color={ThemeColors.textSecondary} style={styles.errorText}>
           {error}
