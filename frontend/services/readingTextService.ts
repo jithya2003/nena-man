@@ -65,10 +65,14 @@ export interface SupportPlanInput {
  * Derives the applicable progressive reading support levels for a given item.
  *
  * Rules:
- * - Level 1 (Highlight): allowed whenever maxSupportLevel >= 1
+ * - Level 1 (Focus Highlight): ALWAYS applicable (words for sentences, characters for single words)
  * - Level 2 (Akuru / Syllable Split): allowed only when maxSupportLevel >= 2 AND splitNeeded === true
- * - Level 3 (Audio Support): allowed whenever maxSupportLevel >= 3
+ * - Level 3 (Audio Support): ALWAYS applicable (for both words and sentences)
  * - Level 4 (Text Simplification): allowed only when maxSupportLevel >= 4 AND simplificationNeeded === true AND Boolean(simplifiedText)
+ *
+ * Note: "applicable" ≠ "unlocked". Every valid activity includes at least [1, 3]
+ * in its support pathway, while activation still respects progressive unlocking
+ * after the Independent Reading Attempt prerequisite.
  */
 export function getApplicableSupportLevels(item?: SupportPlanInput | null): SupportLevelNumber[] {
   if (!item) return [];
@@ -76,22 +80,18 @@ export function getApplicableSupportLevels(item?: SupportPlanInput | null): Supp
   const maxLevel = item.maxSupportLevel ?? 1;
   const applicable: SupportLevelNumber[] = [];
 
-  // Level 1 — Highlight: allowed whenever maxSupportLevel >= 1
-  if (maxLevel >= 1) {
-    applicable.push(1);
-  }
+  // Level 1 — Focus Highlight (mandatory for all valid reading activities)
+  applicable.push(1);
 
-  // Level 2 — Akuru / Syllable Split: allowed only when maxSupportLevel >= 2 AND splitNeeded === true
+  // Level 2 — Akuru / Syllable Split (conditional: existing eligibility rule)
   if (maxLevel >= 2 && item.splitNeeded === true) {
     applicable.push(2);
   }
 
-  // Level 3 — Audio Support: allowed whenever maxSupportLevel >= 3
-  if (maxLevel >= 3) {
-    applicable.push(3);
-  }
+  // Level 3 — Audio Support (mandatory for all valid reading activities)
+  applicable.push(3);
 
-  // Level 4 — Text Simplification: allowed only when maxSupportLevel >= 4 AND simplificationNeeded === true AND Boolean(item.simplifiedText)
+  // Level 4 — Text Simplification (conditional: existing eligibility rule)
   if (maxLevel >= 4 && item.simplificationNeeded === true && Boolean(item.simplifiedText)) {
     applicable.push(4);
   }
@@ -426,10 +426,41 @@ export const MOCK_READING_OPTIONS: ReadingTextOption[] = [
 // ── 7. Helper & Service Functions ─────────────────────────────────────────────
 
 /**
- * Returns the list of curated reading text options.
+ * Produces a canonical comparison key for deduplicating Sinhala reading entries
+ * by normalized text, grade level, and text type (preserving legitimate entries
+ * that differ in grade or category).
+ */
+export function buildReadingOptionKey(
+  text: string,
+  gradeLevel: number,
+  textType: 'word' | 'short_sentence' | 'short sentence'
+): string {
+  const normalizedText = (text || '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const normalizedType = textType === 'word' ? 'word' : 'short_sentence';
+  return `${normalizedText}|${gradeLevel}|${normalizedType}`;
+}
+
+/**
+ * Returns the deduplicated list of curated reading text options.
+ * Keeps the first canonical record (preserving valid IDs & metadata) while
+ * leaving MOCK_READING_OPTIONS intact for direct ID lookups.
  */
 export function getReadingTextOptions(): ReadingTextOption[] {
-  return MOCK_READING_OPTIONS;
+  const seen = new Set<string>();
+  const unique: ReadingTextOption[] = [];
+
+  for (const opt of MOCK_READING_OPTIONS) {
+    const key = buildReadingOptionKey(opt.text, opt.gradeLevel, opt.textType);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(opt);
+    }
+  }
+
+  return unique;
 }
 
 /**

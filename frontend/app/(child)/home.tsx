@@ -1,14 +1,16 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   View,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  Pressable,
   Alert,
   Platform,
   Image,
   ActivityIndicator,
   Modal,
+  useWindowDimensions,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { connectionService } from "@/services/connectionService";
@@ -35,6 +37,8 @@ import DevicePermissionModal from "@/components/DevicePermissionModal";
 import { useConsentPrivacy } from "@/hooks/useConsentPrivacy";
 
 import ReadingTextSelectModal, { countSinhalaWords } from "@/components/ReadingTextSelectModal";
+import { Ionicons } from "@expo/vector-icons";
+import { M2Colors } from "@/components/reading-support/tokens";
 import { analyzeTextDifficulty } from "@/api/textDifficultyApi";
 import type { TextType } from "@/api/types";
 
@@ -50,8 +54,39 @@ function M2SimplificationCard() {
   const [oovModalVisible, setOovModalVisible] = useState(false);
   const [oovTokens, setOovTokens] = useState<string[]>([]);
   const [oovMessage, setOovMessage] = useState("");
-  const { hasActiveConsent } = useConsentPrivacy();
+  const [showConsentPopover, setShowConsentPopover] = useState(false);
+  const [consentAnchor, setConsentAnchor] = useState({ right: 20, top: 120 });
+  const consentBtnRef = useRef<View>(null);
+  const { width: winWidth } = useWindowDimensions();
+  const { consentState, hasActiveConsent } = useConsentPrivacy();
+  const isConsentDenied = consentState.permissionChoice === "denied";
+  const consentStatusLabel = hasActiveConsent
+    ? "දෙමාපිය අවසරය ලබා දී ඇත"
+    : isConsentDenied
+      ? "දෙමාපිය අවසරය සීමා කර ඇත"
+      : "දෙමාපිය අවසරය ලබා දී නැත";
   const router = useRouterM2();
+
+  const handleToggleConsentPopover = () => {
+    if (showConsentPopover) {
+      setShowConsentPopover(false);
+      return;
+    }
+    const node = consentBtnRef.current;
+    if (node && typeof node.measureInWindow === "function") {
+      node.measureInWindow((x, y, w, h) => {
+        if (typeof x === "number" && typeof y === "number") {
+          setConsentAnchor({
+            right: Math.max(16, winWidth - (x + w)),
+            top: y + (h || 38) + 8,
+          });
+        }
+        setShowConsentPopover(true);
+      });
+    } else {
+      setShowConsentPopover(true);
+    }
+  };
   const { t } = useLanguage();
 
   const handleStartReading = async () => {
@@ -123,98 +158,156 @@ function M2SimplificationCard() {
 
   return (
     <View style={m2Styles.card}>
-      {/* Module Header */}
+      {/* Clean Header: Friendly Sinhala title + compact parental consent shield */}
       <View style={m2Styles.headerRow}>
-        <View style={m2Styles.moduleTag}>
-          <View style={m2Styles.moduleDot} />
-          <AppText size="sm" weight="extrabold" color="#92400E">
-            🪄 AI මැජික් සහායකයා
+        <View style={m2Styles.titleRow}>
+          <Ionicons name="book-outline" size={20} color={M2Colors.primary} />
+          <AppText size="lg" weight="extrabold" color={M2Colors.text}>
+            අද කියවමු!
           </AppText>
         </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View ref={consentBtnRef} collapsable={false} style={m2Styles.consentWrap}>
           <TouchableOpacity
-            onPress={() => router.push("/(child)/consent-privacy")}
-            style={m2Styles.privacyBadge}
-            activeOpacity={0.7}
+            onPress={handleToggleConsentPopover}
+            style={[
+              m2Styles.consentIconBtn,
+              hasActiveConsent
+                ? m2Styles.consentIconBtnGranted
+                : isConsentDenied
+                  ? m2Styles.consentIconBtnRestricted
+                  : m2Styles.consentIconBtnPending,
+            ]}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={consentStatusLabel}
+            accessibilityHint="තත්ත්වය බැලීමට ඔබන්න"
           >
-            <AppText size="xs" weight="bold" color="#047857">
-              🛡️ දෙමාපිය අවසර
-            </AppText>
+            <Ionicons
+              name={hasActiveConsent ? "shield-checkmark-outline" : "shield-outline"}
+              size={18}
+              color={
+                hasActiveConsent
+                  ? M2Colors.primary
+                  : isConsentDenied
+                    ? M2Colors.challenge
+                    : M2Colors.textMuted
+              }
+            />
           </TouchableOpacity>
-          <View style={m2Styles.badgePill}>
-            <AppText size="xs" weight="bold" color="#B45309">
-              ✨ පහසු කියවීම
-            </AppText>
-          </View>
         </View>
+
+        {/* Full-screen transparent Modal ensures outside tap anywhere hides popover */}
+        <Modal
+          visible={showConsentPopover}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowConsentPopover(false)}
+        >
+          <Pressable
+            style={m2Styles.consentBackdrop}
+            onPress={() => setShowConsentPopover(false)}
+            accessibilityLabel="වසන්න"
+          >
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => {
+                setShowConsentPopover(false);
+                router.push("/(child)/consent-privacy");
+              }}
+              style={[
+                m2Styles.consentPopover,
+                ThemeShadow.sm,
+                {
+                  top: consentAnchor.top,
+                  right: consentAnchor.right,
+                },
+                hasActiveConsent
+                  ? m2Styles.consentPopoverGranted
+                  : m2Styles.consentPopoverPending,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`${consentStatusLabel}. පෞද්ගලිකත්ව සැකසුම් විවෘත කරන්න`}
+            >
+              <Ionicons
+                name={hasActiveConsent ? "shield-checkmark" : "shield-outline"}
+                size={14}
+                color={
+                  hasActiveConsent
+                    ? "#A7F3D0"
+                    : isConsentDenied
+                      ? M2Colors.focus
+                      : "#E2E8F0"
+                }
+              />
+              <AppText size="xs" weight="semibold" color="#FFFFFF" style={{ flexShrink: 1 }}>
+                {consentStatusLabel}
+              </AppText>
+              {!hasActiveConsent && (
+                <Ionicons name="chevron-forward" size={14} color="#FFFFFF" />
+              )}
+            </TouchableOpacity>
+          </Pressable>
+        </Modal>
       </View>
 
-      {/* Target Sentence Block */}
+      {/* Main Visual Focus: Reading Passage */}
       <View style={m2Styles.sentenceBlock}>
-        <View style={m2Styles.labelRow}>
-          <AppText size="xs" weight="bold" color={ThemeColors.textSecondary}>
-            📖 අද කියවිය යුතු පාඨය:
-          </AppText>
-          <TouchableOpacity
-            onPress={() => setShowTextModal(true)}
-            style={m2Styles.changeTextBtn}
-            activeOpacity={0.7}
-          >
-            <AppText size="xs" weight="bold" color={ThemeColors.primary}>
-              ✏️ වෙනත් පාඨයක් තෝරන්න
-            </AppText>
-          </TouchableOpacity>
-        </View>
         <AppText
           size="xxl"
           weight="extrabold"
-          color={ThemeColors.textPrimary}
+          color={M2Colors.text}
+          align="center"
           style={m2Styles.sentenceText}
         >
           {selectedReadingText}
         </AppText>
-      </View>
 
-      {/* Action Buttons Row */}
-      <View style={m2Styles.actionRow}>
+        {/* Compact Secondary Action to change passage */}
         <TouchableOpacity
-          style={[m2Styles.practiceBtn, isAnalyzing && { opacity: 0.75 }]}
-          disabled={isAnalyzing}
-          onPress={() => {
-            if (!hasActiveConsent) {
-              setShowPermissionModal(true);
-            } else {
-              handleStartReading();
-            }
-          }}
-          activeOpacity={0.8}
+          onPress={() => setShowTextModal(true)}
+          style={m2Styles.changeTextBtn}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="වෙනත් පාඨයක් තෝරන්න"
         >
-          {isAnalyzing ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <ActivityIndicator color="#FFFFFF" size="small" />
-              <AppText
-                size="sm"
-                weight="extrabold"
-                color="#FFFFFF"
-                align="center"
-                style={m2Styles.btnText}
-              >
-                විශ්ලේෂණය කරමින්...
-              </AppText>
-            </View>
-          ) : (
-            <AppText
-              size="sm"
-              weight="extrabold"
-              color="#FFFFFF"
-              align="center"
-              style={m2Styles.btnText}
-            >
-              {t("child.home.readOutLoudBtn")}
-            </AppText>
-          )}
+          <Ionicons name="swap-horizontal-outline" size={15} color={M2Colors.primary} />
+          <AppText size="xs" weight="bold" color={M2Colors.primary}>
+            වෙනත් පාඨයක්
+          </AppText>
         </TouchableOpacity>
       </View>
+
+      {/* Single Prominent Primary Action */}
+      <TouchableOpacity
+        style={[m2Styles.practiceBtn, isAnalyzing && { opacity: 0.78 }]}
+        disabled={isAnalyzing}
+        onPress={() => {
+          if (!hasActiveConsent) {
+            setShowPermissionModal(true);
+          } else {
+            handleStartReading();
+          }
+        }}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel="කියවීම අරඹමු"
+      >
+        {isAnalyzing ? (
+          <View style={m2Styles.btnInner}>
+            <ActivityIndicator color="#FFFFFF" size="small" />
+            <AppText size="md" weight="extrabold" color="#FFFFFF" style={m2Styles.btnText}>
+              සූදානම් වෙමින්...
+            </AppText>
+          </View>
+        ) : (
+          <View style={m2Styles.btnInner}>
+            <Ionicons name="mic-outline" size={20} color="#FFFFFF" />
+            <AppText size="md" weight="extrabold" color="#FFFFFF" style={m2Styles.btnText}>
+              කියවීම අරඹමු
+            </AppText>
+          </View>
+        )}
+      </TouchableOpacity>
 
       {/* Camera & Microphone Permission Dialog */}
       <DevicePermissionModal
@@ -246,7 +339,7 @@ function M2SimplificationCard() {
         }}
       />
 
-      {/* OOV / needs_word_confirmation Dialog */}
+      {/* OOV / needs_word_confirmation Dialog (Calm & encouraging) */}
       <Modal
         visible={oovModalVisible}
         transparent
@@ -254,33 +347,33 @@ function M2SimplificationCard() {
         onRequestClose={() => setOovModalVisible(false)}
       >
         <View style={m2Styles.modalBackdrop}>
-          <View style={[m2Styles.oovModalCard, ThemeShadow.lg]}>
+          <View style={[m2Styles.oovModalCard, ThemeShadow.md]}>
             <View style={m2Styles.oovIconBadge}>
-              <AppText size="display">⚠️</AppText>
+              <Ionicons name="help-circle-outline" size={32} color={M2Colors.challenge} />
             </View>
             <AppText
               size="lg"
               weight="extrabold"
-              color="#DC2626"
+              color={M2Colors.text}
               align="center"
-              style={{ marginTop: 10 }}
+              style={{ marginTop: 12 }}
             >
-              හඳුනා නොගත් වචන හමුවිය
+              මෙම වචන පරීක්ෂා කරමු
             </AppText>
             <AppText
               size="xs"
-              color={ThemeColors.textSecondary}
+              color={M2Colors.textSecondary}
               align="center"
-              style={{ marginTop: 6, lineHeight: 18, paddingHorizontal: 4 }}
+              style={{ marginTop: 6, lineHeight: 20, paddingHorizontal: 6 }}
             >
-              පහත දැක්වෙන වචන ශබ්දකෝෂයේ හඳුනාගත නොහැකි විය. කරුණාකර අක්ෂර වින්‍යාසය පරීක්ෂා කර පාඨය සංස්කරණය කරන්න:
+              පහත වචන නැවත පරීක්ෂා කර පාඨය සංස්කරණය කරන්න:
             </AppText>
 
             {/* Unknown Tokens Chips */}
             <View style={m2Styles.oovTokensRow}>
               {oovTokens.map((token, idx) => (
                 <View key={`oov-${idx}`} style={m2Styles.oovTokenChip}>
-                  <AppText size="sm" weight="extrabold" color="#991B1B">
+                  <AppText size="sm" weight="extrabold" color={M2Colors.warningText}>
                     {token}
                   </AppText>
                 </View>
@@ -296,18 +389,20 @@ function M2SimplificationCard() {
                   setShowTextModal(true);
                 }}
                 activeOpacity={0.85}
+                accessibilityRole="button"
               >
-                <AppText size="xs" weight="extrabold" color="#FFFFFF">
-                  ✏️ පාඨය සංස්කරණය කරන්න (Edit Text)
+                <AppText size="sm" weight="extrabold" color="#FFFFFF">
+                  පාඨය සංස්කරණය කරන්න
                 </AppText>
               </TouchableOpacity>
               <TouchableOpacity
                 style={m2Styles.oovCloseBtn}
                 onPress={() => setOovModalVisible(false)}
                 activeOpacity={0.8}
+                accessibilityRole="button"
               >
-                <AppText size="xs" weight="bold" color={ThemeColors.textMuted}>
-                  වසන්න (Close)
+                <AppText size="xs" weight="bold" color={M2Colors.textMuted}>
+                  වසන්න
                 </AppText>
               </TouchableOpacity>
             </View>
@@ -320,161 +415,117 @@ function M2SimplificationCard() {
 
 const m2Styles = StyleSheet.create({
   card: {
-    backgroundColor: "#FFFDF7",
+    backgroundColor: M2Colors.surface,
     borderRadius: 24,
-    padding: ThemeSpacing.md + 2,
-    borderWidth: 1.5,
-    borderColor: "#FDE68A",
-    borderBottomWidth: 4,
-    borderBottomColor: "#F59E0B",
-    ...ThemeShadow.sm,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: M2Colors.borderSubtle,
   },
   headerRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: ThemeSpacing.sm,
-    flexWrap: "wrap",
-    gap: 6,
+    marginBottom: 14,
+    gap: 8,
+    zIndex: 20,
   },
-  moduleTag: {
+  titleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
   },
-  moduleDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: "#F59E0B",
+  consentWrap: {
+    position: "relative",
+    zIndex: 30,
   },
-  badgePill: {
-    backgroundColor: "#FEF3C7",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.full,
-    borderWidth: 1,
-    borderColor: "#FDE68A",
-  },
-  privacyBadge: {
-    backgroundColor: "#ECFDF5",
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: ThemeRadius.full,
-    borderWidth: 1,
-    borderColor: "#A7F3D0",
-  },
-  labelRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+  consentIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
-    marginBottom: 6,
-    flexWrap: "wrap",
-    gap: 6,
-  },
-  changeTextBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    backgroundColor: "#EAF7EE",
-    borderRadius: 12,
+    justifyContent: "center",
     borderWidth: 1,
-    borderColor: "#BCE6CB",
+  },
+  consentIconBtnGranted: {
+    backgroundColor: M2Colors.primarySoft,
+    borderColor: M2Colors.primaryBorder,
+  },
+  consentIconBtnRestricted: {
+    backgroundColor: M2Colors.challengeSoft,
+    borderColor: M2Colors.challengeBorder,
+  },
+  consentIconBtnPending: {
+    backgroundColor: M2Colors.surfaceMuted,
+    borderColor: M2Colors.border,
+  },
+  consentBackdrop: {
+    flex: 1,
+    backgroundColor: "transparent",
+  },
+  consentPopover: {
+    position: "absolute",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    minWidth: 210,
+    maxWidth: 268,
+  },
+  consentPopoverGranted: {
+    backgroundColor: M2Colors.text,
+  },
+  consentPopoverPending: {
+    backgroundColor: "#334A3F",
   },
   sentenceBlock: {
-    backgroundColor: "#FFFFFF",
-    padding: ThemeSpacing.md,
-    borderRadius: 18,
-    marginBottom: ThemeSpacing.sm,
-    borderWidth: 1,
-    borderColor: "#E2ECE6",
-  },
-  sentenceBlockFaded: {
-    backgroundColor: "#F8FAFC",
-    borderColor: "#E2E8F0",
+    backgroundColor: M2Colors.primarySoft,
+    paddingHorizontal: 18,
+    paddingVertical: 22,
+    borderRadius: 20,
+    marginBottom: 16,
+    alignItems: "center",
+    gap: 14,
   },
   sentenceText: {
-    lineHeight: 38,
-    letterSpacing: 0.5,
+    lineHeight: 42,
+    letterSpacing: 0.4,
   },
-  originalTextStriked: {
-    textDecorationLine: "line-through",
-    opacity: 0.45,
-  },
-  simplifiedBlock: {
-    marginBottom: ThemeSpacing.sm,
-  },
-  simplifiedArrowRow: {
-    paddingVertical: 4,
+  changeTextBtn: {
+    flexDirection: "row",
     alignItems: "center",
-  },
-  magicPill: {
-    backgroundColor: "#ECFDF5",
-    paddingHorizontal: 12,
-    paddingVertical: 4,
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    backgroundColor: "#FFFFFF",
     borderRadius: ThemeRadius.full,
     borderWidth: 1,
-    borderColor: "#A7F3D0",
-  },
-  simplifiedSentenceBox: {
-    backgroundColor: "#F0FDF4",
-    borderWidth: 1.5,
-    borderColor: "#86EFAC",
-    borderRadius: 18,
-    padding: ThemeSpacing.md,
-  },
-  simplifiedText: {
-    lineHeight: 38,
-    letterSpacing: 0.5,
-    color: "#065F46",
-  },
-  translationRow: {
-    marginTop: 6,
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: "#DCFCE7",
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: ThemeSpacing.sm,
-    marginTop: 4,
-  },
-  simplifyBtn: {
-    flex: 1,
-    backgroundColor: "#F59E0B",
-    borderRadius: ThemeRadius.full,
-    paddingVertical: ThemeSpacing.sm + 4,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: "#D97706",
-    borderBottomWidth: 4,
-    borderBottomColor: "#B45309",
-    minHeight: 48,
-  },
-  simplifyBtnActive: {
-    backgroundColor: "#FEF3C7",
-    borderColor: "#FCD34D",
-    borderBottomColor: "#F59E0B",
+    borderColor: M2Colors.primaryBorder,
+    minHeight: 36,
   },
   practiceBtn: {
-    flex: 1,
-    backgroundColor: ThemeColors.primary,
-    borderRadius: ThemeRadius.full,
-    paddingVertical: ThemeSpacing.sm + 4,
+    backgroundColor: M2Colors.primary,
+    borderRadius: 18,
+    paddingVertical: 14,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1.5,
-    borderColor: ThemeColors.primaryDark,
-    borderBottomWidth: 4,
-    borderBottomColor: "#064E2A",
-    minHeight: 48,
+    borderBottomWidth: 3,
+    borderBottomColor: M2Colors.primaryDark,
+    minHeight: 52,
+  },
+  btnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
   btnText: {
     textAlign: "center",
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    backgroundColor: "rgba(15, 30, 20, 0.45)",
     justifyContent: "center",
     alignItems: "center",
     padding: ThemeSpacing.md,
@@ -484,18 +535,16 @@ const m2Styles = StyleSheet.create({
     borderRadius: 24,
     padding: ThemeSpacing.lg,
     width: "100%",
-    maxWidth: 420,
+    maxWidth: 400,
     alignItems: "center",
   },
   oovIconBadge: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "#FEF2F2",
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: M2Colors.warningSoft,
     justifyContent: "center",
     alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#FECACA",
   },
   oovTokensRow: {
     flexDirection: "row",
@@ -505,28 +554,33 @@ const m2Styles = StyleSheet.create({
     marginVertical: ThemeSpacing.md,
   },
   oovTokenChip: {
-    backgroundColor: "#FEE2E2",
+    backgroundColor: M2Colors.warningSoft,
     borderRadius: ThemeRadius.full,
     paddingHorizontal: 14,
     paddingVertical: 6,
-    borderWidth: 1.5,
-    borderColor: "#FCA5A5",
+    borderWidth: 1,
+    borderColor: M2Colors.warningBorder,
   },
   oovActionCol: {
     width: "100%",
-    gap: 8,
+    gap: 6,
     marginTop: 4,
   },
   oovEditBtn: {
-    backgroundColor: ThemeColors.primary,
-    borderRadius: ThemeRadius.full,
-    paddingVertical: 12,
+    backgroundColor: M2Colors.primary,
+    borderRadius: 16,
+    paddingVertical: 13,
+    minHeight: 48,
     alignItems: "center",
-    ...ThemeShadow.sm,
+    justifyContent: "center",
+    borderBottomWidth: 3,
+    borderBottomColor: M2Colors.primaryDark,
   },
   oovCloseBtn: {
     paddingVertical: 10,
+    minHeight: 44,
     alignItems: "center",
+    justifyContent: "center",
   },
 });
 // ─────────────────────────────────────────────────────────────────────────────
