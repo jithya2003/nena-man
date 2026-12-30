@@ -1,374 +1,559 @@
 /**
  * nena-man · frontend/app/(child)/game-puzzle.tsx
- * Module 4: Letter Match Puzzle Calming Game (Pushpakumara · IT23177246)
- *
- * Interactive puzzle where dyslexic children match Sinhala letters to corresponding visual icons.
+ * Module 4 · Game 7: පින්තූර සකසමු (Pip's Picture Puzzle)
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   View,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
-  Platform,
+  PanResponder,
+  Animated,
+  LayoutChangeEvent,
+  useWindowDimensions,
 } from 'react-native';
-import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
-import {
-  ThemeColors,
-  ThemeSpacing,
-  ThemeRadius,
-  ThemeShadow,
-} from '@/constants/theme';
 import AppText from '@/components/AppText';
-import RewardsModal from '@/components/RewardsModal';
+import PipGameShell from '@/components/pip/PipGameShell';
+import { ThemeShadow } from '@/constants/theme';
+import { useDyslexiaTheme } from '@/context/ThemeContext';
+import { PIP_GAMES_BY_ID, type PipEmotion } from '@/services/pipInterventionEngine';
+import { playGentleSound } from '@/services/pipAudio';
 
-interface PuzzlePair {
+interface PuzzlePieceDef {
   id: string;
-  letter: string;
-  word: string;
+  slotIndex: number;
   emoji: string;
-  color: string;
+  label: string;
+  bg: string;
 }
 
-const PUZZLE_DATA: PuzzlePair[] = [
-  { id: '1', letter: 'අ', word: 'අලියා', emoji: '🐘', color: '#DBEAFE' },
-  { id: '2', letter: 'ක', word: 'කෙසෙල්', emoji: '🍌', color: '#FEF3C7' },
-  { id: '3', letter: 'ම', word: 'මල', emoji: '🌸', color: '#FCE7F3' },
-  { id: '4', letter: 'ර', word: 'රවුම', emoji: '⭕', color: '#DCFCE7' },
+interface PuzzleTheme {
+  id: string;
+  title: string;
+  cols: 2 | 3;
+  pieces: PuzzlePieceDef[];
+}
+
+const PUZZLE_THEMES: PuzzleTheme[] = [
+  {
+    id: 'bunny-meadow',
+    title: 'සාවා 🐰',
+    cols: 2,
+    pieces: [
+      { id: 'bm-0', slotIndex: 0, emoji: '☀️', label: 'හිරු', bg: '#FEF9C3' },
+      { id: 'bm-1', slotIndex: 1, emoji: '☁️', label: 'වලාකුළ', bg: '#E0F2FE' },
+      { id: 'bm-2', slotIndex: 2, emoji: '🐰', label: 'සාවා', bg: '#FCE7F3' },
+      { id: 'bm-3', slotIndex: 3, emoji: '🌷', label: 'මල', bg: '#DCFCE7' },
+    ],
+  },
+  {
+    id: 'ocean-friends',
+    title: 'මුහුද 🐳',
+    cols: 2,
+    pieces: [
+      { id: 'of-0', slotIndex: 0, emoji: '⛵', label: 'බෝට්ටුව', bg: '#E0F2FE' },
+      { id: 'of-1', slotIndex: 1, emoji: '🌈', label: 'දේදුන්න', bg: '#FEF3C7' },
+      { id: 'of-2', slotIndex: 2, emoji: '🐳', label: 'තල්මසා', bg: '#DBEAFE' },
+      { id: 'of-3', slotIndex: 3, emoji: '🐠', label: 'මාළුවා', bg: '#CCFBF1' },
+    ],
+  },
+  {
+    id: 'forest-picnic',
+    title: 'වනය 🦊',
+    cols: 3,
+    pieces: [
+      { id: 'fp-0', slotIndex: 0, emoji: '🌲', label: 'ගස', bg: '#DCFCE7' },
+      { id: 'fp-1', slotIndex: 1, emoji: '🦋', label: 'සමනලයා', bg: '#FCE7F3' },
+      { id: 'fp-2', slotIndex: 2, emoji: '🌞', label: 'ඉර', bg: '#FEF9C3' },
+      { id: 'fp-3', slotIndex: 3, emoji: '🦊', label: 'පිප්', bg: '#FFEDD5' },
+      { id: 'fp-4', slotIndex: 4, emoji: '🧺', label: 'කූඩය', bg: '#FEF3C7' },
+      { id: 'fp-5', slotIndex: 5, emoji: '🍓', label: 'පලතුරු', bg: '#FFE4E6' },
+    ],
+  },
 ];
 
-export default function LetterPuzzleScreen() {
-  const router = useRouter();
-  const [selectedLetterId, setSelectedLetterId] = useState<string | null>(null);
-  const [matchedIds, setMatchedIds] = useState<string[]>([]);
-  const [showRewards, setShowRewards] = useState(false);
-  const [wrongFlash, setWrongFlash] = useState<string | null>(null);
+function DraggableTrayPiece({
+  piece,
+  isSelected,
+  isHinted,
+  compact,
+  onTapSelect,
+  onDropAttempt,
+}: {
+  piece: PuzzlePieceDef;
+  isSelected: boolean;
+  isHinted: boolean;
+  compact: boolean;
+  onTapSelect: () => void;
+  onDropAttempt: (pageX: number, pageY: number) => void;
+}) {
+  const pan = useRef(new Animated.ValueXY()).current;
+  const [isDragging, setIsDragging] = useState(false);
 
-  const isCompleted = matchedIds.length === PUZZLE_DATA.length;
+  const responder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, gs) =>
+          Math.abs(gs.dx) > 6 || Math.abs(gs.dy) > 6,
+        onPanResponderGrant: () => {
+          setIsDragging(true);
+        },
+        onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], {
+          useNativeDriver: false,
+        }),
+        onPanResponderRelease: (evt) => {
+          setIsDragging(false);
+          onDropAttempt(evt.nativeEvent.pageX, evt.nativeEvent.pageY);
+          Animated.spring(pan, {
+            toValue: { x: 0, y: 0 },
+            useNativeDriver: false,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          setIsDragging(false);
+          Animated.spring(pan, {
+            toValue: { x: 0, y: 0 },
+            useNativeDriver: false,
+          }).start();
+        },
+      }),
+    [onDropAttempt, pan]
+  );
 
-  const handleSelectLetter = (id: string) => {
-    if (matchedIds.includes(id)) return;
-    setSelectedLetterId(id);
+  return (
+    <Animated.View
+      {...responder.panHandlers}
+      style={[
+        styles.trayPieceWrap,
+        isDragging && styles.trayPieceDragging,
+        { transform: [{ translateX: pan.x }, { translateY: pan.y }] },
+      ]}
+    >
+      <TouchableOpacity
+        onPress={onTapSelect}
+        activeOpacity={0.85}
+        style={[
+          styles.trayPiece,
+          compact && styles.trayPieceCompact,
+          { backgroundColor: piece.bg },
+          isSelected && styles.trayPieceSelected,
+          isHinted && styles.trayPieceHinted,
+          ThemeShadow.sm,
+        ]}
+      >
+        <AppText size="xxl">{piece.emoji}</AppText>
+        <AppText size="xs" weight="extrabold" color="#334155" numberOfLines={1}>
+          {piece.label}
+        </AppText>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
+export default function PipsPuzzleScreen() {
+  const { width } = useWindowDimensions();
+  const isCompactPhone = width < 420;
+  const { soundFeedback } = useDyslexiaTheme();
+  const [soundEnabled, setSoundEnabled] = useState(soundFeedback);
+  const [themeIndex, setThemeIndex] = useState(0);
+  const [placedSlots, setPlacedSlots] = useState<number[]>([]);
+  const [selectedPieceSlot, setSelectedPieceSlot] = useState<number | null>(null);
+  const [hintSlot, setHintSlot] = useState<number | null>(null);
+  const [pipMood, setPipMood] = useState<PipEmotion>('encouraging');
+  const [pipSpeech, setPipSpeech] = useState('ගැළපෙන රූපය තෝරන්න!');
+  const [reactionKey, setReactionKey] = useState(0);
+
+  const slotRefs = useRef<Record<number, { x: number; y: number; w: number; h: number }>>({});
+  const boardRef = useRef<View | null>(null);
+
+  const currentTheme = PUZZLE_THEMES[themeIndex];
+  const shuffledTray = useMemo(() => {
+    return [...currentTheme.pieces].sort((a, b) => a.id.localeCompare(b.id) * -1);
+  }, [currentTheme]);
+
+  const remainingPieces = shuffledTray.filter(
+    (p) => !placedSlots.includes(p.slotIndex)
+  );
+  const isCompleted = placedSlots.length === currentTheme.pieces.length;
+
+  const selectTheme = (idx: number) => {
+    playGentleSound('chime', soundEnabled);
+    setThemeIndex(idx);
+    setPlacedSlots([]);
+    setSelectedPieceSlot(null);
+    setHintSlot(null);
+    setPipMood('encouraging');
+    setPipSpeech('ගැළපෙන රූපය තෝරන්න!');
+    setReactionKey((k) => k + 1);
   };
 
-  const handleSelectPicture = (id: string) => {
-    if (matchedIds.includes(id)) return;
+  const placePiece = (pieceSlot: number, targetSlot: number) => {
+    if (pieceSlot === targetSlot) {
+      const nextPlaced = [...placedSlots, targetSlot];
+      setPlacedSlots(nextPlaced);
+      setSelectedPieceSlot(null);
+      setHintSlot(null);
+      setReactionKey((k) => k + 1);
 
-    if (!selectedLetterId) {
-      return;
-    }
-
-    if (selectedLetterId === id) {
-      // MATCH!
-      setMatchedIds((prev) => [...prev, id]);
-      setSelectedLetterId(null);
+      if (nextPlaced.length >= currentTheme.pieces.length) {
+        playGentleSound('success', soundEnabled);
+        setPipMood('celebrating');
+        setPipSpeech('විශිෂ්ටයි! හරිම ලස්සනයි!');
+      } else {
+        playGentleSound('star', soundEnabled);
+        setPipMood('happy');
+        setPipSpeech('නියමයි! හරියටම ගැළපුණා!');
+      }
     } else {
-      // WRONG
-      setWrongFlash(id);
-      setTimeout(() => setWrongFlash(null), 600);
+      playGentleSound('chime', soundEnabled);
+      setPipMood('encouraging');
+      setPipSpeech('කමක් නෑ! එකට බලමු.');
+      setReactionKey((k) => k + 1);
     }
   };
 
-  const handleReset = () => {
-    setMatchedIds([]);
-    setSelectedLetterId(null);
-    setWrongFlash(null);
+  const handleDropFromDrag = (pieceSlot: number, pageX: number, pageY: number) => {
+    if (boardRef.current && boardRef.current.measureInWindow) {
+      boardRef.current.measureInWindow((bx, by) => {
+        const relX = pageX - bx;
+        const relY = pageY - by;
+
+        for (const [slotStr, rect] of Object.entries(slotRefs.current)) {
+          const sIdx = Number(slotStr);
+          if (
+            relX >= rect.x - 12 &&
+            relX <= rect.x + rect.w + 12 &&
+            relY >= rect.y - 12 &&
+            relY <= rect.y + rect.h + 12
+          ) {
+            placePiece(pieceSlot, sIdx);
+            return;
+          }
+        }
+      });
+    }
+  };
+
+  const handleHint = () => {
+    const nextMissing = currentTheme.pieces.find(
+      (p) => !placedSlots.includes(p.slotIndex)
+    );
+    if (!nextMissing) return;
+    playGentleSound('chime', soundEnabled);
+    setHintSlot(nextMissing.slotIndex);
+    setSelectedPieceSlot(nextMissing.slotIndex);
+    setPipMood('thinking');
+    const hintText = `${nextMissing.label} කොටුව බලන්න!`;
+    setPipSpeech(`${nextMissing.emoji} ${hintText}`);
+    setReactionKey((k) => k + 1);
+  };
+
+  const measureSlot = (slotIdx: number, e: LayoutChangeEvent) => {
+    const { x, y, width, height } = e.nativeEvent.layout;
+    slotRefs.current[slotIdx] = { x, y, w: width, h: height };
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* ── Top Header ──────────────────────────────────────────────────────── */}
-      <View style={styles.topBar}>
-        <TouchableOpacity
-          onPress={() => router.back()}
-          style={styles.navIconBtn}
-          activeOpacity={0.7}
-        >
-          <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-            <Path
-              d="M 20 11 L 7.83 11 L 13.42 5.41 L 12 4 L 4 12 L 12 20 L 13.41 18.59 L 7.83 13 L 20 13 Z"
-              fill={ThemeColors.primary}
-            />
-          </Svg>
-        </TouchableOpacity>
-
-        <View style={styles.titleRow}>
-          <AppText size="md">🧩</AppText>
-          <AppText size="md" weight="extrabold" color={ThemeColors.primary} style={{ marginLeft: 6 }}>
-            අකුරු ගළපමු
-          </AppText>
+    <PipGameShell
+      title="පින්තූර සකසමු"
+      accentColor="#2563EB"
+      borderBottomColor="#1D4ED8"
+      backgroundColor="#EFF6FF"
+      pipExpression={pipMood}
+      pipMessage={pipSpeech}
+      pipReactionKey={reactionKey}
+      progressLabel={`🧩 ${placedSlots.length} / ${currentTheme.pieces.length}`}
+      soundEnabled={soundEnabled}
+      sessionDurationSec={PIP_GAMES_BY_ID.puzzle.recommendedDurationSec}
+      durationLabelSi={PIP_GAMES_BY_ID.puzzle.durationLabelSi}
+      onToggleSound={() => setSoundEnabled((s) => !s)}
+      onReset={() => selectTheme(themeIndex)}
+      readyButtonLabel="මම සූදානම් ✨"
+    >
+      <View style={styles.controlsRow}>
+        <View style={styles.themePills}>
+          {PUZZLE_THEMES.map((th, idx) => {
+            const active = idx === themeIndex;
+            return (
+              <TouchableOpacity
+                key={th.id}
+                onPress={() => selectTheme(idx)}
+                style={[styles.themePill, active && styles.themePillActive]}
+                activeOpacity={0.8}
+              >
+                <AppText
+                  size="xs"
+                  weight="extrabold"
+                  color={active ? '#FFFFFF' : '#1E40AF'}
+                >
+                  {th.title}
+                </AppText>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        <TouchableOpacity onPress={handleReset} style={styles.navIconBtn} activeOpacity={0.7}>
-          <AppText size="sm">🔄</AppText>
+        <TouchableOpacity style={styles.hintBtn} onPress={handleHint} activeOpacity={0.8}>
+          <AppText size="xs" weight="extrabold" color="#1D4ED8">
+            💡 ඉඟිය
+          </AppText>
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Instruction Header */}
-        <View style={[styles.instructionCard, ThemeShadow.sm]}>
-          <AppText size="sm" weight="bold" color={ThemeColors.textPrimary} align="center">
-            {isCompleted ? 'විශිෂ්ටයි! සියලුම අකුරු ගැළපුවා! 🎉' : 'අකුරක් තෝරා ගැළපෙන රූපය ස්පර්ශ කරන්න!'}
-          </AppText>
-          <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={{ marginTop: 2 }}>
-            ගැළපූ අකුරු: {matchedIds.length} / {PUZZLE_DATA.length} ⭐
-          </AppText>
+      <View ref={boardRef} style={[styles.boardCard, ThemeShadow.sm]}>
+        <View style={styles.boardGrid}>
+          {currentTheme.pieces.map((piece) => {
+            const isPlaced = placedSlots.includes(piece.slotIndex);
+            const isHinted = hintSlot === piece.slotIndex;
+            const slotWidth = currentTheme.cols === 2 ? '47%' : '30.5%';
+
+            return (
+              <TouchableOpacity
+                key={piece.id}
+                onLayout={(e) => measureSlot(piece.slotIndex, e)}
+                onPress={() => {
+                  if (isPlaced) return;
+                  if (selectedPieceSlot !== null) {
+                    placePiece(selectedPieceSlot, piece.slotIndex);
+                  } else {
+                    setPipMood('thinking');
+                    setPipSpeech(`${piece.emoji} ${piece.label} තෝරන්න!`);
+                  }
+                }}
+                activeOpacity={0.85}
+                style={[
+                  styles.puzzleSlot,
+                  isCompactPhone && styles.puzzleSlotCompact,
+                  { width: slotWidth as any },
+                  isPlaced
+                    ? { backgroundColor: piece.bg, borderColor: '#10B981', borderStyle: 'solid' }
+                    : isHinted
+                    ? styles.slotHinted
+                    : styles.slotEmpty,
+                ]}
+              >
+                {isPlaced ? (
+                  <>
+                    <AppText size="display" style={{ fontSize: 38 }}>
+                      {piece.emoji}
+                    </AppText>
+                    <AppText size="xs" weight="extrabold" color="#065F46">
+                      {piece.label} ✓
+                    </AppText>
+                  </>
+                ) : (
+                  <>
+                    <AppText size="xxl" style={{ opacity: 0.28 }}>
+                      {piece.emoji}
+                    </AppText>
+                    <AppText size="xs" color="#64748B" align="center">
+                      {piece.label}
+                    </AppText>
+                  </>
+                )}
+              </TouchableOpacity>
+            );
+          })}
         </View>
+      </View>
 
-        {/* Puzzle Columns */}
-        <View style={styles.puzzleField}>
-          {/* Left Column: Letters */}
-          <View style={styles.column}>
-            <AppText size="xs" weight="extrabold" color={ThemeColors.textSecondary} style={styles.colTitle}>
-              අකුරු (Letters)
-            </AppText>
-            {PUZZLE_DATA.map((item) => {
-              const isMatched = matchedIds.includes(item.id);
-              const isSelected = selectedLetterId === item.id;
-
-              return (
-                <TouchableOpacity
-                  key={`letter-${item.id}`}
-                  style={[
-                    styles.card,
-                    { backgroundColor: item.color },
-                    isSelected && styles.cardSelected,
-                    isMatched && styles.cardMatched,
-                    ThemeShadow.sm,
-                  ]}
-                  onPress={() => handleSelectLetter(item.id)}
-                  disabled={isMatched}
-                  activeOpacity={0.75}
-                >
-                  <AppText size="display" weight="extrabold" color={isMatched ? '#059669' : ThemeColors.textPrimary}>
-                    {item.letter}
-                  </AppText>
-                  {isMatched && (
-                    <View style={styles.checkBadge}>
-                      <AppText size="xs" weight="bold" color="#FFFFFF">
-                        ✓
-                      </AppText>
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Right Column: Pictures */}
-          <View style={styles.column}>
-            <AppText size="xs" weight="extrabold" color={ThemeColors.textSecondary} style={styles.colTitle}>
-              රූප (Pictures)
-            </AppText>
-            {PUZZLE_DATA.map((item) => {
-              const isMatched = matchedIds.includes(item.id);
-              const isFlashWrong = wrongFlash === item.id;
-
-              return (
-                <TouchableOpacity
-                  key={`pic-${item.id}`}
-                  style={[
-                    styles.card,
-                    { backgroundColor: '#FFFFFF' },
-                    isFlashWrong && styles.cardWrong,
-                    isMatched && styles.cardMatched,
-                    ThemeShadow.sm,
-                  ]}
-                  onPress={() => handleSelectPicture(item.id)}
-                  disabled={isMatched}
-                  activeOpacity={0.75}
-                >
-                  <AppText size="display">{item.emoji}</AppText>
-                  <AppText size="xs" weight="bold" color={ThemeColors.textPrimary} style={{ marginTop: 2 }}>
-                    {item.word}
-                  </AppText>
-                  {isMatched && (
-                    <View style={styles.checkBadge}>
-                      <AppText size="xs" weight="bold" color="#FFFFFF">
-                        ✓
-                      </AppText>
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
+      {!isCompleted ? (
+        <View style={[styles.trayCard, ThemeShadow.sm]}>
+          <View style={styles.trayGrid}>
+            {remainingPieces.map((piece) => (
+              <DraggableTrayPiece
+                key={piece.id}
+                piece={piece}
+                isSelected={selectedPieceSlot === piece.slotIndex}
+                isHinted={hintSlot === piece.slotIndex}
+                compact={isCompactPhone}
+                onTapSelect={() => {
+                  playGentleSound('pop', soundEnabled);
+                  setSelectedPieceSlot(piece.slotIndex);
+                  setPipMood('happy');
+                  setPipSpeech(`${piece.emoji} ගැළපෙන කොටුව තෝරන්න!`);
+                }}
+                onDropAttempt={(px, py) => handleDropFromDrag(piece.slotIndex, px, py)}
+              />
+            ))}
           </View>
         </View>
-
-        {/* Completion Celebration Card */}
-        {isCompleted && (
-          <View style={[styles.completedCard, ThemeShadow.md]}>
-            <AppText size="display">🏆</AppText>
-            <AppText size="lg" weight="extrabold" color={ThemeColors.primary} style={{ marginTop: 4 }}>
-              සුබ පැතුම්! ඔබ අකුරු ගළපා අවසන්!
-            </AppText>
-            <AppText size="xs" color={ThemeColors.textSecondary} align="center" style={{ marginTop: 4 }}>
-              සියලුම අකුරු සහ රූප නිවැරදිව හඳුනා ගන්නා ලදී.
-            </AppText>
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={styles.rewardActionBtn}
-                onPress={() => setShowRewards(true)}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="bold" color="#FFFFFF">
-                  🏆 ජයග්‍රහණ බලන්න
-                </AppText>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.againActionBtn}
-                onPress={handleReset}
-                activeOpacity={0.85}
-              >
-                <AppText size="xs" weight="bold" color="#FFFFFF">
-                  🔄 නැවත කරමු
-                </AppText>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Return Button */}
-        <TouchableOpacity
-          style={styles.returnBtn}
-          onPress={() => router.push('/(child)/cooldown')}
-          activeOpacity={0.85}
-        >
-          <AppText size="sm" weight="bold" color="#FFFFFF">
-            🌿 විවේක පිටුවට ආපසු යමු
+      ) : (
+        <View style={[styles.completeBanner, ThemeShadow.sm]}>
+          <AppText size="md" weight="extrabold" color="#047857" align="center">
+            🎉 හරිම ලස්සනයි!
           </AppText>
-        </TouchableOpacity>
-      </ScrollView>
-
-      <RewardsModal visible={showRewards} onClose={() => setShowRewards(false)} />
-    </SafeAreaView>
+          <View style={styles.completeBtns}>
+            <TouchableOpacity
+              style={styles.replayBtn}
+              onPress={() => selectTheme(themeIndex)}
+              activeOpacity={0.85}
+            >
+              <AppText size="xs" weight="extrabold" color="#FFFFFF">
+                🔄 නැවතත්
+              </AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.nextBtn}
+              onPress={() => selectTheme((themeIndex + 1) % PUZZLE_THEMES.length)}
+              activeOpacity={0.85}
+            >
+              <AppText size="xs" weight="extrabold" color="#1E40AF">
+                ✨ ඊළඟ
+              </AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </PipGameShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-    ...(Platform.OS === 'web' ? { minHeight: '100vh' as any, height: '100vh' as any } : {}),
-  },
-  topBar: {
+  controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.xs + 2,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: ThemeColors.borderLight,
+    gap: 10,
+    flexWrap: 'wrap',
+    marginBottom: 12,
   },
-  navIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleRow: {
+  themePills: {
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  scroll: {
-    padding: ThemeSpacing.md,
-    alignItems: 'center',
-  },
-  instructionCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    padding: ThemeSpacing.md,
-    borderRadius: ThemeRadius.md,
-    marginBottom: ThemeSpacing.md,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  puzzleField: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 14,
-    marginBottom: ThemeSpacing.md,
-  },
-  column: {
+    flexWrap: 'wrap',
+    gap: 8,
     flex: 1,
-    gap: 12,
   },
-  colTitle: {
-    textAlign: 'center',
-    marginBottom: 4,
+  themePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: '#DBEAFE',
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
   },
-  card: {
-    height: 84,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
+  themePillActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#1D4ED8',
+  },
+  hintBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#DBEAFE',
+    borderWidth: 1.5,
+    borderColor: '#93C5FD',
+  },
+  boardCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
     borderWidth: 2,
-    borderColor: '#E2E8F0',
-    position: 'relative',
+    borderColor: '#BFDBFE',
+    padding: 12,
+    marginBottom: 10,
   },
-  cardSelected: {
-    borderColor: ThemeColors.primary,
+  boardGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  puzzleSlot: {
+    minHeight: 100,
+    borderRadius: 20,
+    borderWidth: 2.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+    gap: 4,
+  },
+  puzzleSlotCompact: {
+    minHeight: 86,
+    borderRadius: 16,
+  },
+  slotEmpty: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#CBD5E1',
+    borderStyle: 'dashed',
+  },
+  slotHinted: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#F59E0B',
+    borderStyle: 'dashed',
+  },
+  trayCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: '#DBEAFE',
+    padding: 14,
+  },
+  trayGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  trayPieceWrap: {
+    zIndex: 1,
+  },
+  trayPieceDragging: {
+    zIndex: 20,
+  },
+  trayPiece: {
+    width: 94,
+    height: 80,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: '#93C5FD',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 6,
+    gap: 4,
+  },
+  trayPieceCompact: {
+    width: 82,
+    height: 74,
+    borderRadius: 16,
+    padding: 4,
+  },
+  trayPieceSelected: {
+    borderColor: '#1D4ED8',
     borderWidth: 3,
   },
-  cardMatched: {
+  trayPieceHinted: {
+    borderColor: '#F59E0B',
+    borderWidth: 3,
+  },
+  completeBanner: {
     backgroundColor: '#ECFDF5',
-    borderColor: '#10B981',
-    opacity: 0.9,
-  },
-  cardWrong: {
-    borderColor: '#DC2626',
-    backgroundColor: '#FEF2F2',
-  },
-  checkBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#10B981',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  completedCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: ThemeRadius.lg,
-    padding: ThemeSpacing.lg,
-    alignItems: 'center',
+    borderRadius: 24,
     borderWidth: 2,
     borderColor: '#A7F3D0',
-    marginBottom: ThemeSpacing.md,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: ThemeSpacing.md,
-  },
-  rewardActionBtn: {
-    backgroundColor: '#F59E0B',
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.sm,
-    borderRadius: ThemeRadius.full,
-  },
-  againActionBtn: {
-    backgroundColor: ThemeColors.primary,
-    paddingHorizontal: ThemeSpacing.md,
-    paddingVertical: ThemeSpacing.sm,
-    borderRadius: ThemeRadius.full,
-  },
-  returnBtn: {
-    width: '100%',
-    backgroundColor: ThemeColors.primary,
-    borderRadius: ThemeRadius.md,
-    paddingVertical: ThemeSpacing.md,
+    padding: 16,
     alignItems: 'center',
-    marginTop: ThemeSpacing.xs,
+    gap: 10,
+  },
+  completeBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  replayBtn: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+  },
+  nextBtn: {
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#93C5FD',
   },
 });
